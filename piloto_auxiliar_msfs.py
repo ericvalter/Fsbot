@@ -1,0 +1,1488 @@
+"""
+Piloto auxiliar para o Microsoft Flight Simulator (testado no A400M).
+
+Faz duas coisas ao mesmo tempo:
+
+1. HDG = CRS
+   - Gira o knob de HDG (HEADING_BUG_INC/DEC) até ficar igual ao CRS
+     (do GPS quando ele comanda, senão do NAV1).
+   - Se o jogador mexer no HDG, para de sincronizar e respeita o valor.
+     Volta a sincronizar quando o CRS muda de perna.
+
+2. Aceleração com estabilidade
+   - Avião estável por alguns segundos -> sobe a simulação até 16x.
+   - Avião instável -> desce para 2x.
+   - Antes de uma curva grande no HDG, desce para 2x primeiro e só depois gira.
+
+3. Chegada: a 30 NM do destino final, desce para 1x, abre o menu do
+   simulador (ESC, que também pausa) e para de acelerar.
+
+4. ESC: quando você aperta ESC (menu do simulador), desce para 1x e para
+   de acelerar. Para voltar a acelerar, aperte P.
+
+5. Pausa da aceleração (ex.: para responder o ATC)
+   - Tecla P no terminal (ou Ctrl+Shift+P com o simulador em foco, se a
+     biblioteca "keyboard" estiver instalada) desce para 1x e segura.
+   - Apertando de novo, volta ao normal e sobe até 16x quando estiver estável.
+   - O HDG continua sendo sincronizado durante a pausa.
+
+Requisitos (Windows, MSFS aberto e em voo):
+    pip install SimConnect
+"""
+
+import math
+import os
+import time
+from collections import deque
+from datetime import datetime
+import json
+import threading
+
+from SimConnect import SimConnect, AircraftRequests, AircraftEvents
+
+try:
+    import tkinter as tk
+    from tkinter import ttk
+except ImportError:
+    tk = None
+
+try:
+    import msvcrt  # teclas no terminal (Windows)
+except ImportError:
+    msvcrt = None
+
+try:
+    import keyboard  # opcional: atalho global (funciona com o simulador em foco)
+except ImportError:
+    keyboard = None
+
+# ================= AJUSTES =================
+INTERVALO = 0.1                 # segundos entre leituras rápidas
+USAR_ROTACAO = True             # usa a velocidade de rotação instantânea do simulador
+
+# --- HDG ---
+TOLERANCIA = 0.1                # graus: mudança no HDG que conta como ajuste do jogador
+PRECISAO = 0.1                  # graus: o HDG tem que ficar no CRS arredondado
+ESPERA_APOS_ENVIO = 1.5         # segundos para o simulador aplicar o ajuste do HDG
+RETOMAR_QUANDO_CRS_MUDAR = True # volta ao automático quando a perna mudar
+MUDANCA_DE_PERNA = 5.0          # graus de mudança no CRS que contam como nova perna
+# Correção de rota (para voar em modo HDG): HDG = CRS + interceptação - deriva
+CORRIGIR_DESVIO = True          # False = HDG igual ao CRS, como antes
+GANHO_INTERCEPTO = 3.0          # quanto aumenta o ângulo de interceptação
+MAX_INTERCEPTO = 30.0           # graus: ângulo máximo para voltar à rota
+ZONA_MORTA_HDG = 2.0            # graus: só gira o knob se o alvo mudar mais que isso
+SEM_INTERCEPTO_ULTIMOS_S = 60   # s de voo antes do WP: só mantém o curso (sem interceptar)
+
+# Perto do waypoint: limita a aceleração para a curva acontecer na hora certa
+REDUZIR_PERTO_WP = True
+TEMPO_ANTES_WP = 90             # segundos de voo até o próximo waypoint
+TAXA_PERTO_WP = 2               # taxa máxima nesse trecho
+CURVA_GRANDE = 3.0              # graus: acima disso, reduz para 2x antes de girar o HDG
+# Obs.: o knob anda de 1 em 1 grau, então HDG - CRS pode ficar até 0,5°.
+
+# --- Aceleração ---
+# Taxa máxima por avião: se o nome do avião contém o texto, usa aquela taxa.
+TAXA_MAXIMA_POR_AVIAO = {
+    "172": 16,      # Cessna 172 aguenta 16x
+    "SKYHAWK": 16,  # nome do Cessna 172 padrão do MSFS
+    "A400M": 8,     # 16x desestabiliza demais o A400M
+}
+TAXA_MAXIMA_PADRAO = 8          # qualquer outro avião
+TAXA_ALTA = TAXA_MAXIMA_PADRAO  # ajustada sozinha ao detectar o avião
+TAXA_SEGURA = 2
+TEMPO_ESTAVEL_PARA_SUBIR = 0.5  # segundos estável antes de subir cada degrau
+ESPERA_APOS_TAXA = 0.5          # segundos entre um comando de taxa e outro
+EXIGIR_AP = False               # True = só acelera com o AP ligado.
+                                # O A400M não liga o AUTOPILOT_MASTER padrão, por isso False.
+# Ao desestabilizar: desce direto para 2x. Na volta, sobe por etapas:
+# quanto tempo o avião precisa ficar estável EM CADA TAXA antes de subir.
+TEMPO_ESTAVEL_POR_TAXA = {
+    1: 0.5,   # 1x -> 2x
+    2: 2.0,   # estabiliza em 2x antes de ir a 4x
+    4: 3.0,   # segura em 4x antes de ir a 8x
+    8: 3.0,   # segura em 8x antes de ir a 16x (aviões que permitem 16x)
+}
+TAXA_PAUSA = 1                  # taxa usada enquanto a aceleração está pausada (ex.: ATC)
+# --- Chegada ---
+DESTINO_MANUAL = ""             # ex.: "SBGR" — nome mostrado no painel
+# Coordenadas do destino em graus decimais (ex.: SBGR = -23.4356, -46.4731).
+# Com elas preenchidas, a distância é calculada pela posição do avião,
+# que é a fonte mais confiável.
+DESTINO_LAT = None
+DESTINO_LON = None
+# De onde vem a distância usada para abrir o menu:
+#   "auto"        = coordenadas se preenchidas, senão "ete"
+#   "coordenadas" = linha reta da posição do avião até DESTINO_LAT/LON
+#   "ete"         = tempo até o destino (GPS) x velocidade sobre o solo
+#   "alvo"        = variável GPS_TARGET_DISTANCE
+FONTE_DISTANCIA = "auto"
+DISTANCIA_MENU_NM = 30          # milhas náuticas do destino para abrir o menu
+ACAO_CHEGADA = "menu"           # "menu" = traz o simulador para a frente e aperta ESC
+                                # "pausar" = só pausa o simulador (PAUSE_ON)
+ESC_DESCE_PARA_1X = True        # ESC (menu) desce para 1x (precisa: pip install keyboard)
+ATALHO_GLOBAL = "ctrl+shift+p"  # funciona com o simulador em foco (precisa: pip install keyboard)
+
+# De onde vem a VS usada na estabilidade:
+#   "calculada" = pela variação da altitude (padrão, não oscila em 16x)
+#   "fps"       = variável VERTICAL_SPEED tratada como pés/segundo (x60)
+#   "fpm"       = variável VERTICAL_SPEED tratada como pés/minuto (sem x60)
+FONTE_VS = "fpm"                # a variável do simulador já vem em pés/min
+JANELA_VS = 2.0                 # segundos de leitura usados no cálculo da VS
+
+# Estabilidade = o avião NÃO está mudando de atitude rápido.
+# Curva firme (bank constante) é estável; bank mudando rápido é instável.
+# Velocidades em graus por segundo DE VOO (já descontada a aceleração).
+VAR_BANK_OK = 0.8    # °/s MÉDIA na janela: abaixo disso pode subir
+VAR_BANK_RUIM = 2.5  # °/s PICO na janela: acima disso desce para 2x
+VAR_PITCH_OK = 1.0   # °/s média
+VAR_PITCH_RUIM = 3.0 # °/s pico
+BANK_LIMITE = 35     # graus: só como segurança (atitude anormal)
+JANELA_ESTAB = 1.5   # segundos (reais) observados para medir as variações
+
+# Vertical: subir ou descer com VS constante é estável; VS MUDANDO rápido é instável.
+VAR_VS_OK = 100      # fpm/s MÉDIA: VS mudando mais devagar -> pode subir a taxa
+VAR_VS_RUIM = 600    # fpm/s PICO: VS mudando mais rápido -> desce para 2x (≈ 0,3 g)
+PITCH_LIMITE = 25    # graus: só como segurança (atitude anormal)
+VS_LIMITE = 3000     # pés/min: só como segurança
+
+# Curva: só informativo no painel (curva NÃO desacelera)
+RUMO_OK = 3.0        # graus: proa x HDG, ou trilha x CRS
+GIRO_OK = 0.5        # graus por segundo de voo
+REDUZIR_ANTES_DA_CURVA = False  # True = desce para 2x antes de girar o HDG > 3°
+
+# Subida/descida: altitude atual x altitude selecionada no piloto automático
+USAR_ALT_ALVO = True # False se o A400M não usar a altitude padrão do AP
+ALT_ALVO_OK = 150    # pés: diferença aceita para considerar "nivelado no alvo"
+VS_NIVELADO = 100    # pés/min: abaixo disso o painel mostra "nivelado"
+# ===========================================
+
+
+# ---------------- Leitura ----------------
+def ler(aq, nome):
+    try:
+        return aq.get(nome)
+    except Exception:
+        return None
+
+
+def ler_indexada(aq, nome, indice):
+    try:
+        req = aq.find(f"{nome}:index")
+        req.setIndex(indice)
+        return req.value
+    except Exception:
+        return None
+
+
+def em_graus(v):
+    """Valor que já vem em graus (ex.: HDG bug = 260.0)."""
+    return None if v is None else v % 360
+
+
+def de_radianos(v):
+    """Valor que vem em radianos (ex.: trilha do GPS, proa do avião)."""
+    return None if v is None else math.degrees(v) % 360
+
+
+def angulo_de_radianos(v):
+    """Ângulo com sinal (bank, pitch): radianos -> graus, sem % 360."""
+    return None if v is None else math.degrees(v)
+
+
+def diferenca(a, b):
+    """Menor diferença entre dois ângulos (ex.: 359° e 1° -> 2°)."""
+    return abs((a - b + 180) % 360 - 180)
+
+
+def erro_com_sinal(alvo, atual):
+    """Quanto falta girar: positivo = direita (INC), negativo = esquerda (DEC)."""
+    return (alvo - atual + 180) % 360 - 180
+
+
+def ler_crs(aq):
+    if ler(aq, "GPS_DRIVES_NAV1"):
+        return de_radianos(ler(aq, "GPS_WP_DESIRED_TRACK")), "GPS"
+    return em_graus(ler_indexada(aq, "NAV_OBS", 1)), "NAV1"
+
+
+def distancia_nm(lat1, lon1, lat2, lon2):
+    """Distância em linha reta (círculo máximo) em milhas náuticas."""
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * 3440.065 * math.asin(math.sqrt(a))
+
+
+def escolher_distancia(d):
+    """Calcula a distância por coordenadas e escolhe a fonte usada."""
+    d["dist_coord"] = None
+    if (DESTINO_LAT is not None and DESTINO_LON is not None
+            and isinstance(d["lat"], (int, float)) and isinstance(d["lon"], (int, float))):
+        d["dist_coord"] = distancia_nm(d["lat"], d["lon"], DESTINO_LAT, DESTINO_LON)
+    fonte = FONTE_DISTANCIA
+    if fonte == "auto":
+        fonte = "coordenadas" if d["dist_coord"] is not None else "ete"
+    d["fonte_dist"] = fonte
+    d["dist_destino"] = {"coordenadas": d["dist_coord"], "ete": d["dist_ete"],
+                         "alvo": d["dist_alvo"]}.get(fonte)
+    return d
+
+
+def texto(v):
+    """Strings do SimConnect chegam como bytes (ex.: b'SBGR')."""
+    if v is None:
+        return None
+    if isinstance(v, bytes):
+        v = v.split(b"\x00")[0].decode("utf-8", "ignore")
+    v = str(v).strip()
+    return v or None
+
+
+# Leituras lentas: cada uma é feita em rodízio, poucas por ciclo, para o
+# ciclo ficar curto e a atitude ser lida com frequência.
+LEITURAS_LENTAS = [
+    ("gps_drives", "GPS_DRIVES_NAV1"),
+    ("gps_track", "GPS_WP_DESIRED_TRACK"),
+    ("hdg_bruto", "AUTOPILOT_HEADING_LOCK_DIR"),
+    ("proa_bruto", "PLANE_HEADING_DEGREES_MAGNETIC"),
+    ("trilha_bruto", "GPS_GROUND_MAGNETIC_TRACK"),
+    ("alt_alvo", "AUTOPILOT_ALTITUDE_LOCK_VAR"),
+    ("ap_bruto", "AUTOPILOT_MASTER"),
+    ("chao_bruto", "SIM_ON_GROUND"),
+    ("ete", "GPS_ETE"),
+    ("gs", "GROUND_VELOCITY"),
+    ("lat", "PLANE_LATITUDE"),
+    ("lon", "PLANE_LONGITUDE"),
+    ("prox_dist_m", "GPS_WP_DISTANCE"),
+    ("brg_bruto", "GPS_WP_BEARING"),
+    ("alvo_dist_m", "GPS_TARGET_DISTANCE"),
+    ("destino_bruto", "GPS_APPROACH_AIRPORT_ID"),
+    ("prox_bruto", "GPS_WP_NEXT_ID"),
+]
+LENTAS_POR_CICLO = 3
+lento = {"brutos": {}, "posicao": 0, "nav_obs": None}
+
+
+def atualizar_lentas(aq, todas=False):
+    n = len(LEITURAS_LENTAS) if todas else LENTAS_POR_CICLO
+    for _ in range(n):
+        chave, nome = LEITURAS_LENTAS[lento["posicao"]]
+        lento["brutos"][chave] = ler(aq, nome)
+        lento["posicao"] = (lento["posicao"] + 1) % len(LEITURAS_LENTAS)
+    if todas or not lento["brutos"].get("gps_drives"):
+        lento["nav_obs"] = ler_indexada(aq, "NAV_OBS", 1)
+
+
+def montar_lentas():
+    b = lento["brutos"]
+    if b.get("gps_drives"):
+        crs, fonte = de_radianos(b.get("gps_track")), "GPS"
+    else:
+        crs, fonte = em_graus(lento["nav_obs"]), "NAV1"
+    gs, ete = b.get("gs"), b.get("ete")
+    prox_dist, alvo_dist = b.get("prox_dist_m"), b.get("alvo_dist_m")
+    ap, chao = b.get("ap_bruto"), b.get("chao_bruto")
+    return {
+        "crs": crs,
+        "fonte": fonte,
+        "hdg": em_graus(b.get("hdg_bruto")),
+        "proa": de_radianos(b.get("proa_bruto")),
+        "trilha": de_radianos(b.get("trilha_bruto")),
+        "alt_alvo": b.get("alt_alvo"),
+        "ete": ete,
+        "destino_id": DESTINO_MANUAL or texto(b.get("destino_bruto")),
+        "prox_id": texto(b.get("prox_bruto")),
+        "prox_dist": prox_dist / 1852 if isinstance(prox_dist, (int, float)) else None,
+        "brg": de_radianos(b.get("brg_bruto")),   # direção até o próximo waypoint
+        "gs": gs,
+        "lat": b.get("lat"),
+        "lon": b.get("lon"),
+        "dist_ete": (gs * ete / 3600
+                     if gs is not None and ete is not None and ete > 0 and gs > 30
+                     else None),
+        "dist_alvo": (alvo_dist / 1852
+                      if isinstance(alvo_dist, (int, float)) and alvo_dist > 0 else None),
+        "ap_bruto": ap,
+        "ap": None if ap is None else bool(ap),
+        "chao": None if chao is None else bool(chao),
+    }
+
+
+def ler_tudo(aq, forcar_lento=False):
+    """
+    Leitura rápida (todo ciclo): atitude, velocidades de rotação, VS, taxa.
+    Leituras lentas (HDG, CRS, GPS, destino): algumas por ciclo, em rodízio.
+    """
+    atualizar_lentas(aq, todas=forcar_lento or not lento["brutos"])
+
+    bank_bruto = ler(aq, "PLANE_BANK_DEGREES")
+    pitch_bruto = ler(aq, "PLANE_PITCH_DEGREES")
+    vs = ler(aq, "VERTICAL_SPEED")
+    rot_rolagem = ler(aq, "ROTATION_VELOCITY_BODY_Z") if USAR_ROTACAO else None
+    rot_arfagem = ler(aq, "ROTATION_VELOCITY_BODY_X") if USAR_ROTACAO else None
+    acel_vert = ler(aq, "ACCELERATION_WORLD_Y") if USAR_ROTACAO else None  # pés/s²
+    if REDUZIR_PERTO_WP:  # distância ao waypoint lida todo ciclo (é crítica em 16x)
+        lento["brutos"]["prox_dist_m"] = ler(aq, "GPS_WP_DISTANCE")
+    d = montar_lentas()
+    d.update({
+        "bank": angulo_de_radianos(bank_bruto),
+        "pitch": angulo_de_radianos(pitch_bruto),
+        "bruto": (bank_bruto, pitch_bruto, vs, d.get("ap_bruto")),
+        "rot_bruto": (rot_rolagem, rot_arfagem),
+        # velocidade de rotação instantânea, em °/s de voo (vem em rad/s)
+        "rot_bank": abs(math.degrees(rot_rolagem)) if rot_rolagem is not None else None,
+        "rot_pitch": abs(math.degrees(rot_arfagem)) if rot_arfagem is not None else None,
+        "acel_bruto": acel_vert,
+        # aceleração vertical = quanto a VS está mudando, em fpm por segundo de voo
+        "acel_vs": abs(acel_vert) * 60 if isinstance(acel_vert, (int, float)) else None,
+        "vs_bruto": vs,
+        "alt": ler(aq, "PLANE_ALTITUDE"),
+        "tempo_sim": ler(aq, "ABSOLUTE_TIME"),
+        "taxa": ler(aq, "SIMULATION_RATE"),
+    })
+    return d
+
+
+# ---------------- VS calculada pela altitude ----------------
+historico_alt = deque(maxlen=400)
+
+
+def calcular_vs(d):
+    """
+    VS em pés/min pela variação da altitude ao longo de JANELA_VS segundos.
+    Usa o relógio do simulador (ABSOLUTE_TIME) quando disponível; senão,
+    tempo real x taxa da simulação.
+    """
+    agora = time.time()
+    if d["alt"] is None:
+        return None
+    historico_alt.append((agora, d["tempo_sim"], d["alt"], d["taxa"] or 1))
+    # amostra mais recente que tenha pelo menos JANELA_VS segundos
+    antiga = None
+    for amostra in historico_alt:
+        if agora - amostra[0] >= JANELA_VS:
+            antiga = amostra
+        else:
+            break
+    if antiga is None:
+        return None
+    t0_real, t0_sim, alt0, taxa0 = antiga
+    dt = None
+    if d["tempo_sim"] is not None and t0_sim is not None:
+        dt = d["tempo_sim"] - t0_sim
+    if not dt or dt <= 0:
+        taxa_media = ((d["taxa"] or 1) + taxa0) / 2
+        dt = (agora - t0_real) * taxa_media
+    if dt <= 0:
+        return None
+    return (d["alt"] - alt0) / dt * 60
+
+
+def completar_vs(d):
+    bruto = d["vs_bruto"]
+    d["vs_fps"] = None if bruto is None else bruto * 60
+    d["vs_fpm"] = bruto
+    d["vs_calc"] = calcular_vs(d)
+    d["vs"] = {"calculada": d["vs_calc"], "fps": d["vs_fps"],
+               "fpm": d["vs_fpm"]}.get(FONTE_VS, d["vs_calc"])
+    medir_oscilacao(d)
+    medir_curva(d)
+    medir_vertical(d)
+    return d
+
+
+historico_proa = deque(maxlen=400)
+
+
+def medir_curva(d):
+    """
+    desvio_rumo: o menor entre |proa - HDG| e |trilha - CRS| (cobre modo HDG
+    e modo NAV/GPS, e o vento que faz proa e trilha diferirem).
+    giro: quantos graus por segundo de voo a proa está girando.
+    """
+    desvios = []
+    if d["proa"] is not None and d["hdg"] is not None:
+        desvios.append(diferenca(d["proa"], d["hdg"]))
+    if d["trilha"] is not None and d["crs"] is not None:
+        desvios.append(diferenca(d["trilha"], d["crs"]))
+    d["desvio_rumo"] = min(desvios) if desvios else None
+
+    agora = time.time()
+    if d["proa"] is not None:
+        historico_proa.append((agora, d["tempo_sim"], d["proa"], d["taxa"] or 1))
+    d["giro"] = None
+    amostras = janela(historico_proa, agora, JANELA_ESTAB)
+    if amostras is not None:
+        t0, ts0, p0, taxa0 = amostras[0]
+        t1, ts1, p1, taxa1 = amostras[-1]
+        dt = (ts1 - ts0) if (ts0 is not None and ts1 is not None) else None
+        if not dt or dt <= 0:
+            dt = (t1 - t0) * (taxa0 + taxa1) / 2
+        if dt > 0:
+            d["giro"] = abs(erro_com_sinal(p1, p0)) / dt
+
+
+def medir_vertical(d):
+    vs = d["vs"]
+    if vs is None:
+        d["vertical"] = "---"
+    elif vs > VS_NIVELADO:
+        d["vertical"] = "subindo"
+    elif vs < -VS_NIVELADO:
+        d["vertical"] = "descendo"
+    else:
+        d["vertical"] = "nivelado"
+    d["desvio_alt"] = None
+    if (USAR_ALT_ALVO and d["alt_alvo"] is not None and d["alt"] is not None
+            and d["alt_alvo"] > 0):
+        d["desvio_alt"] = d["alt_alvo"] - d["alt"]
+
+
+historico_estab = deque(maxlen=400)
+
+
+def janela(historico, agora, segundos):
+    """
+    Leituras que cobrem os últimos `segundos`. Inclui também a última leitura
+    anterior à janela, para funcionar mesmo quando o ciclo de leitura é lento
+    (ex.: 1 leitura por segundo). Devolve None se ainda não há o suficiente.
+    """
+    # descarta o que é velho demais para qualquer cálculo
+    while historico and agora - historico[0][0] > max(5.0, segundos * 4):
+        historico.popleft()
+    amostras = [a for a in historico if agora - a[0] <= segundos]
+    anteriores = [a for a in historico if agora - a[0] > segundos]
+    if anteriores:
+        amostras.insert(0, anteriores[-1])
+    if len(amostras) < 2 or amostras[-1][0] - amostras[0][0] < segundos * 0.8:
+        return None
+    return amostras
+
+
+def medir_oscilacao(d):
+    """
+    Na janela de JANELA_ESTAB segundos, em graus por segundo de voo:
+      var_*  = MÉDIA da velocidade de rotação (decide se pode SUBIR a taxa)
+      pico_* = MAIOR velocidade de rotação  (decide se precisa DESCER)
+    As duas também consideram a mudança de bank/pitch entre leituras.
+    vs_media = VS média na janela; osc_vs = máx - mín da VS.
+    """
+    agora = time.time()
+    if None not in (d["bank"], d["pitch"], d["vs"]):
+        historico_estab.append((agora, d["bank"], d["pitch"], d["vs"],
+                                d["tempo_sim"], d["taxa"] or 1,
+                                d.get("rot_bank"), d.get("rot_pitch"),
+                                d.get("acel_vs")))
+    amostras = janela(historico_estab, agora, JANELA_ESTAB)
+    if amostras is None:
+        for k in ("var_bank", "var_pitch", "pico_bank", "pico_pitch",
+                  "osc_vs", "vs_media", "var_vs", "pico_vs"):
+            d[k] = None
+        return
+    # mudança entre leituras seguidas (média e máxima)
+    mud_b, mud_p = [], []
+    for a0, a1 in zip(amostras, amostras[1:]):
+        dt = None
+        if a0[4] is not None and a1[4] is not None:
+            dt = a1[4] - a0[4]
+        if not dt or dt <= 0:
+            dt = (a1[0] - a0[0]) * (a0[5] + a1[5]) / 2
+        if dt <= 0:
+            continue
+        mud_b.append(abs(a1[1] - a0[1]) / dt)
+        mud_p.append(abs(a1[2] - a0[2]) / dt)
+    rot_b = [a[6] for a in amostras if a[6] is not None]
+    rot_p = [a[7] for a in amostras if a[7] is not None]
+
+    def media(xs):
+        return sum(xs) / len(xs) if xs else 0.0
+
+    d["var_bank"] = max(media(mud_b), media(rot_b))
+    d["var_pitch"] = max(media(mud_p), media(rot_p))
+    d["pico_bank"] = max(mud_b + rot_b + [0.0])
+    d["pico_pitch"] = max(mud_p + rot_p + [0.0])
+    vs = [a[3] for a in amostras]
+    d["vs_media"] = media(vs)
+    d["osc_vs"] = max(vs) - min(vs)
+    # quanto a VS mudou por segundo de voo dentro da janela
+    t0, t1 = amostras[0], amostras[-1]
+    dt = (t1[4] - t0[4]) if (t0[4] is not None and t1[4] is not None) else None
+    if not dt or dt <= 0:
+        dt = (t1[0] - t0[0]) * (t0[5] + t1[5]) / 2
+    pela_janela = d["osc_vs"] / dt if dt and dt > 0 else 0.0
+    acel = [a[8] for a in amostras if a[8] is not None]
+    d["var_vs"] = max(pela_janela, media(acel))       # média: decide subir a taxa
+    d["pico_vs"] = max([pela_janela] + acel)          # pico: decide descer
+
+
+# ---------------- Estabilidade ----------------
+def o_que_falta(d):
+    """Lista cada critério de 'estável' que NÃO está sendo cumprido agora."""
+    falta = []
+
+    def checar(nome, valor, limite, fmt_v="{:.1f}", absoluto=True):
+        if valor is None:
+            falta.append(f"{nome} sem leitura")
+        elif (abs(valor) if absoluto else valor) >= limite:
+            falta.append(f"{nome} {fmt_v.format(valor)} (precisa < {limite:g})")
+
+    if EXIGIR_AP and not d["ap"]:
+        falta.append("AP desligado")
+    if d["chao"] is None:
+        falta.append("chão sem leitura")
+    elif d["chao"]:
+        falta.append("no chão")
+    checar("bank", d["bank"], BANK_LIMITE, "{:.0f}")
+    checar("rotação média do bank (°/s)", d["var_bank"], VAR_BANK_OK, "{:.2f}")
+    checar("rotação média do pitch (°/s)", d["var_pitch"], VAR_PITCH_OK, "{:.2f}")
+    checar("pitch", d["pitch"], PITCH_LIMITE, "{:.0f}")
+    checar("variação da VS (fpm/s)", d["var_vs"], VAR_VS_OK, "{:.0f}")
+    return falta
+
+
+def esta_estavel(d):
+    return not o_que_falta(d)
+
+
+def motivo_instavel(d):
+    """Devolve o motivo da instabilidade, ou None se não está instável."""
+    if None in (d["bank"], d["pitch"], d["chao"]):
+        return "sem dados"
+    if d["vs"] is None:
+        return None  # VS ainda calculando: não mexe na taxa (fica "intermediária")
+    if EXIGIR_AP and not d["ap"]:
+        return "AP desligado"
+    if d["chao"]:
+        return "no chão"
+    if abs(d["bank"]) > BANK_LIMITE:
+        return f"bank {d['bank']:.0f}° (atitude anormal)"
+    if d["pico_bank"] is not None and d["pico_bank"] > VAR_BANK_RUIM:
+        return f"bank mudando {d['pico_bank']:.1f}°/s"
+    if d["pico_pitch"] is not None and d["pico_pitch"] > VAR_PITCH_RUIM:
+        return f"pitch mudando {d['pico_pitch']:.1f}°/s"
+    if abs(d["pitch"]) > PITCH_LIMITE:
+        return f"pitch {d['pitch']:.0f}° (atitude anormal)"
+    if d["vs_media"] is not None and abs(d["vs_media"]) > VS_LIMITE:
+        return f"VS {d['vs_media']:.0f} fpm (acima do limite de segurança)"
+    if d["pico_vs"] is not None and d["pico_vs"] > VAR_VS_RUIM:
+        return f"VS mudando {d['pico_vs']:.0f} fpm/s"
+    return None
+
+
+def tempo_para_subir(taxa):
+    """Segundos de estabilidade exigidos na taxa atual antes do próximo degrau."""
+    taxa = taxa or 1
+    for t in sorted(TEMPO_ESTAVEL_POR_TAXA, reverse=True):
+        if taxa >= t:
+            return TEMPO_ESTAVEL_POR_TAXA[t]
+    return TEMPO_ESTAVEL_PARA_SUBIR
+
+
+# ---------------- Knob de HDG ----------------
+def girar_ate(aq, inc, dec, alvo, max_rodadas=60):
+    """
+    Gira o knob de HDG (INC/DEC) até chegar no alvo, conferindo a cada rodada.
+    O passo por clique não é fixo (pode acelerar), então o ajuste é feito
+    por realimentação. Devolve (hdg_final, cliques_dados).
+    """
+    cliques = 0
+    atual = em_graus(ler(aq, "AUTOPILOT_HEADING_LOCK_DIR"))
+    for _ in range(max_rodadas):
+        if atual is None:
+            break
+        erro = erro_com_sinal(alvo, atual)
+        if abs(erro) <= PRECISAO:
+            break
+        n = 1 if abs(erro) < 5 else min(5, int(abs(erro) / 2))
+        clicar = inc if erro > 0 else dec
+        for _ in range(n):
+            clicar()
+            cliques += 1
+            time.sleep(0.1)
+        time.sleep(0.4)
+        novo = em_graus(ler(aq, "AUTOPILOT_HEADING_LOCK_DIR"))
+        if novo is None:
+            break
+        if n == 1 and abs(erro_com_sinal(alvo, novo)) >= abs(erro):
+            atual = novo
+            break
+        atual = novo
+    return atual, cliques
+
+
+def tempo_ate_wp(d):
+    """Segundos de voo até o próximo waypoint (None se não dá para calcular)."""
+    if d.get("prox_dist") is None or not d.get("gs") or d["gs"] < 30:
+        return None
+    return d["prox_dist"] / d["gs"] * 3600
+
+
+def calcular_hdg_alvo(d, e):
+    """
+    HDG = CRS + interceptação - deriva.
+    - interceptação: se o waypoint está à esquerda da rota, o avião está à
+      direita dela, então vira para a esquerda (e vice-versa).
+    - deriva: diferença entre trilha e proa (efeito do vento).
+    Preenche d["alvo_det"] com as partes do cálculo, para o painel.
+    """
+    crs = d["crs"]
+    intercepto = deriva = 0.0
+    if CORRIGIR_DESVIO:
+        # deriva do vento, suavizada; só mede com asas quase niveladas
+        if (d.get("trilha") is not None and d.get("proa") is not None
+                and d.get("bank") is not None and abs(d["bank"]) < 5):
+            medida = erro_com_sinal(d["trilha"], d["proa"])
+            if abs(medida) < 30:
+                ant = e.get("deriva")
+                e["deriva"] = medida if ant is None else ant + 0.2 * (medida - ant)
+        deriva = e.get("deriva") or 0.0
+        t_wp = tempo_ate_wp(d)
+        if d.get("brg") is not None and (t_wp is None or t_wp > SEM_INTERCEPTO_ULTIMOS_S):
+            desvio_ang = erro_com_sinal(d["brg"], crs)
+            intercepto = max(-MAX_INTERCEPTO, min(MAX_INTERCEPTO,
+                                                  GANHO_INTERCEPTO * desvio_ang))
+    alvo = round(crs + intercepto - deriva) % 360
+    d["alvo_det"] = (crs, intercepto, deriva, alvo)
+    return alvo
+
+
+def taxa_maxima_para(nome_aviao):
+    """Escolhe a taxa máxima pelo nome do avião (TITLE / ATC_MODEL)."""
+    nome = (nome_aviao or "").upper()
+    for trecho, taxa in TAXA_MAXIMA_POR_AVIAO.items():
+        if trecho.upper() in nome:
+            return taxa
+    return TAXA_MAXIMA_PADRAO
+
+
+# ---------------- Painel na tela ----------------
+os.system("")  # ativa cores/ANSI no terminal do Windows
+VERDE, AMARELO, VERMELHO, CINZA, NEGRITO, RESET = (
+    "\033[92m", "\033[93m", "\033[91m", "\033[90m", "\033[1m", "\033[0m")
+
+eventos = deque(maxlen=12)
+
+
+def registrar(msg, cor=""):
+    eventos.append(f"{CINZA}{datetime.now():%H:%M:%S}{RESET}  {cor}{msg}{RESET}")
+
+
+def fmt(v, sufixo="°", casas=1, largura=7):
+    return f"{v:{largura}.{casas}f}{sufixo}" if v is not None else " " * (largura - 3) + "---"
+
+
+def sim_nao(v):
+    return "---" if v is None else ("sim" if v else "não")
+
+
+def desenhar(e, d, leituras):
+    L = []
+    L.append(f"{NEGRITO}=== Piloto auxiliar: HDG = CRS + aceleração ==={RESET}")
+    atalho = f" ou {ATALHO_GLOBAL.upper()} no simulador" if e["atalho_ativo"] else ""
+    L.append(f" {CINZA}P = pausar/retomar aceleração{atalho}   |   D = despausar o simulador"
+             f"   |   Ctrl+C = sair{RESET}")
+    L.append("")
+    ok = d["crs"] is not None and d["hdg"] is not None
+    status = f"{VERDE}conectado{RESET}" if ok else f"{VERMELHO}sem dados{RESET}"
+    ciclo = e.get("ciclo")
+    txt_ciclo = f"{ciclo:.2f}s" if ciclo else "---"
+    cor_ciclo = AMARELO if ciclo and ciclo > 0.6 else ""
+    L.append(f" Simulador : {status}   leituras: {leituras}   "
+             f"ciclo de leitura: {cor_ciclo}{txt_ciclo}{RESET}")
+    L.append("")
+
+    # --- HDG ---
+    L.append(f"{NEGRITO} HDG / CRS{RESET}")
+    L.append(f"   CRS  ({d['fonte']:<4}) : {fmt(d['crs'])}")
+    L.append(f"   HDG bug     : {fmt(d['hdg'])}")
+    L.append(f"   Proa atual  : {fmt(d['proa'])}")
+    det = d.get("alvo_det")
+    if ok and det:
+        crs_v, icp, der, alvo_v = det
+        no_alvo = diferenca(d["hdg"], alvo_v) <= max(PRECISAO, ZONA_MORTA_HDG if CORRIGIR_DESVIO else 0)
+        L.append(f"   HDG alvo    : {(VERDE if no_alvo else AMARELO)}{alvo_v:6.0f}°{RESET}"
+                 f"   = CRS {crs_v:.0f}° {icp:+.0f}° interceptação {-der:+.1f}° vento")
+        brg = d.get("brg")
+        L.append(f"   {CINZA}Rota        : direção ao WP {fmt(brg, '°', 0).strip()} x CRS "
+                 f"{crs_v:.0f}°   |   trilha {fmt(d.get('trilha'), '°', 0).strip()} "
+                 f"x proa {fmt(d.get('proa'), '°', 0).strip()}{RESET}")
+    else:
+        L.append(f"   HDG alvo    : {fmt(None)}")
+    if e["modo"] == "auto":
+        txt = "HDG corrige vento e desvio" if CORRIGIR_DESVIO else "HDG segue o CRS"
+        L.append(f"   Modo        : {VERDE}AUTOMÁTICO{RESET} ({txt})")
+    else:
+        retoma = (f"retoma quando CRS sair de {e['crs_quando_pausou']:.0f}° ±{MUDANCA_DE_PERNA:.0f}°"
+                  if RETOMAR_QUANDO_CRS_MUDAR else "não retoma sozinho")
+        L.append(f"   Modo        : {AMARELO}MANUAL{RESET} ({retoma})")
+    L.append("")
+
+    # --- Aceleração ---
+    L.append(f"{NEGRITO} ACELERAÇÃO{RESET}")
+    taxa = d["taxa"]
+    cor_taxa = VERDE if taxa and taxa >= TAXA_ALTA else (AMARELO if taxa and taxa > 1 else "")
+    L.append(f"   Taxa atual  : {cor_taxa}{(f'{taxa:g}x' if taxa is not None else '---')}{RESET}"
+             f"   (máximo {TAXA_ALTA}x para {e.get('aviao') or 'avião não identificado'})")
+    L.append(f"   Bank        : {fmt(d['bank'])}      (curva é permitida; limite de segurança {BANK_LIMITE}°)")
+    L.append(f"   Pitch       : {fmt(d['pitch'])}      (subida/descida é permitida; limite de segurança {PITCH_LIMITE}°)")
+    L.append(f"   VS          : agora {fmt(d['vs'], ' fpm', 0).strip()}   média "
+             f"{fmt(d.get('vs_media'), ' fpm', 0).strip()}   (subir/descer é permitido; "
+             f"limite de segurança {VS_LIMITE})")
+    L.append(f"   {CINZA}VS opções   : calculada={fmt(d['vs_calc'], '', 0).strip()}  "
+             f"fps={fmt(d['vs_fps'], '', 0).strip()}  fpm={fmt(d['vs_fpm'], '', 1).strip()}"
+             f"  alt={fmt(d['alt'], ' ft', 0).strip()}{RESET}")
+    def cor_var(v, ok, ruim):
+        if v is None:
+            return ""
+        return VERDE if v < ok else (VERMELHO if v > ruim else AMARELO)
+    def cor_ok(v, ok):
+        return "" if v is None else (VERDE if v < ok else AMARELO)
+
+    def cor_ruim(v, ruim):
+        return "" if v is None else (VERMELHO if v > ruim else VERDE)
+    L.append(f"   Rot. bank   : média {cor_ok(d['var_bank'], VAR_BANK_OK)}"
+             f"{fmt(d['var_bank'], '°/s', 2).strip()}{RESET} (sobe < {VAR_BANK_OK})   "
+             f"pico {cor_ruim(d['pico_bank'], VAR_BANK_RUIM)}"
+             f"{fmt(d['pico_bank'], '°/s', 2).strip()}{RESET} (desce > {VAR_BANK_RUIM})")
+    L.append(f"   Rot. pitch  : média {cor_ok(d['var_pitch'], VAR_PITCH_OK)}"
+             f"{fmt(d['var_pitch'], '°/s', 2).strip()}{RESET} (sobe < {VAR_PITCH_OK})   "
+             f"pico {cor_ruim(d['pico_pitch'], VAR_PITCH_RUIM)}"
+             f"{fmt(d['pico_pitch'], '°/s', 2).strip()}{RESET} (desce > {VAR_PITCH_RUIM})")
+    L.append(f"   Var. VS     : média {cor_ok(d.get('var_vs'), VAR_VS_OK)}"
+             f"{fmt(d.get('var_vs'), ' fpm/s', 0).strip()}{RESET} (sobe < {VAR_VS_OK})   "
+             f"pico {cor_ruim(d.get('pico_vs'), VAR_VS_RUIM)}"
+             f"{fmt(d.get('pico_vs'), ' fpm/s', 0).strip()}{RESET} (desce > {VAR_VS_RUIM})")
+    # --- vertical ---
+    cor_v = VERDE if d["vertical"] == "nivelado" else AMARELO
+    linha_v = f"   Vertical    : {cor_v}{d['vertical'].upper()}{RESET}"
+    if d["desvio_alt"] is not None:
+        ok_alt = abs(d["desvio_alt"]) < ALT_ALVO_OK
+        linha_v += (f"   alt. AP {d['alt_alvo']:.0f} ft "
+                    f"({(VERDE if ok_alt else AMARELO)}{d['desvio_alt']:+.0f} ft{RESET}, "
+                    f"aceita ±{ALT_ALVO_OK})")
+    elif USAR_ALT_ALVO:
+        linha_v += f"   {CINZA}(altitude do AP não disponível){RESET}"
+    L.append(linha_v)
+    # --- curva ---
+    em_curva = d["giro"] is not None and d["giro"] >= GIRO_OK
+    reto = (d["giro"] is not None and d["giro"] < GIRO_OK
+            and d["desvio_rumo"] is not None and d["desvio_rumo"] < RUMO_OK)
+    estado_c = (f"{CINZA}medindo...{RESET}" if d["giro"] is None else
+                f"{VERDE}RETO NO CURSO{RESET}" if reto else
+                f"{AMARELO}EM CURVA{RESET}" if em_curva else
+                f"{AMARELO}FORA DO CURSO{RESET}" if d["desvio_rumo"] is not None else "---")
+    L.append(f"   Curva (info): {estado_c}   giro {fmt(d['giro'], '°/s', 2).strip()} "
+             f"(< {GIRO_OK})   desvio {fmt(d['desvio_rumo'], '°', 1).strip()} (< {RUMO_OK}°)")
+    L.append(f"   {CINZA}Rumos       : proa {fmt(d['proa'], '°', 0).strip()} x HDG "
+             f"{fmt(d['hdg'], '°', 0).strip()}   |   trilha {fmt(d['trilha'], '°', 0).strip()} "
+             f"x CRS {fmt(d['crs'], '°', 0).strip()}{RESET}")
+    L.append(f"   AP ligado   : {sim_nao(d['ap'])}{'   (obrigatório)' if EXIGIR_AP else ''}")
+    L.append(f"   No chão     : {sim_nao(d['chao'])}")
+    b, pt, v, a = d["bruto"]
+    L.append(f"   {CINZA}Bruto       : bank={b!r}  pitch={pt!r}  VS={v!r}  AP={a!r}{RESET}")
+    rr, rp = d.get("rot_bruto", (None, None))
+    L.append(f"   {CINZA}Rotação     : rolagem {fmt(d.get('rot_bank'), '°/s', 2).strip()}  "
+             f"arfagem {fmt(d.get('rot_pitch'), '°/s', 2).strip()}   "
+             f"(bruto {rr!r} / {rp!r})   acel. vertical {d.get('acel_bruto')!r} ft/s²{RESET}")
+    motivo = motivo_instavel(d)
+    if e["pausado"]:
+        L.append(f"   Situação    : {AMARELO}{NEGRITO}PAUSADO{RESET} "
+                 f"(segurando em {TAXA_PAUSA}x — aperte P para retomar)")
+    elif motivo:
+        L.append(f"   Situação    : {VERMELHO}INSTÁVEL{RESET} ({motivo})")
+    elif esta_estavel(d):
+        seg = time.time() - e["estavel_desde"] if e["estavel_desde"] else 0
+        taxa_atual = d["taxa"] or 1
+        lim = e.get("limite") or TAXA_ALTA
+        if taxa_atual >= lim:
+            prox = (f"no limite de {lim}x perto do waypoint" if e.get("perto_wp")
+                    else f"no máximo ({lim}x)")
+        else:
+            prox = (f"sobe para {taxa_atual * 2:g}x após "
+                    f"{tempo_para_subir(taxa_atual):g}s estável em {taxa_atual:g}x")
+        L.append(f"   Situação    : {VERDE}ESTÁVEL{RESET} há {seg:.1f}s ({prox})")
+    else:
+        L.append(f"   Situação    : {AMARELO}INTERMEDIÁRIA{RESET} (mantém a taxa)")
+        for item in o_que_falta(d):
+            L.append(f"     {AMARELO}falta: {item}{RESET}")
+    if e["preparando_curva"]:
+        L.append(f"   {AMARELO}Reduzindo para {TAXA_SEGURA}x antes de girar o HDG...{RESET}")
+    L.append("")
+
+    L.append(f"{NEGRITO} CHEGADA{RESET}")
+    dist = d["dist_destino"]
+    if e["chegada_feita"]:
+        L.append(f"   {VERDE}Chegou a {DISTANCIA_MENU_NM} NM: menu aberto, aceleração parada.{RESET}")
+    nome = d["destino_id"] or "(não informado pelo GPS)"
+    L.append(f"   Destino final: {NEGRITO}{nome}{RESET}")
+    if dist is not None:
+        cor_d = AMARELO if dist < DISTANCIA_MENU_NM * 1.5 else ""
+        L.append(f"   Distância    : {cor_d}{NEGRITO}{dist:.1f} NM{RESET}   "
+                 f"(fonte: {d['fonte_dist']})   abre o menu a {DISTANCIA_MENU_NM} NM")
+    else:
+        L.append(f"   Distância    : ---   (fonte: {d['fonte_dist']} sem dados)")
+
+    def nm(v):
+        return f"{v:.1f} NM" if v is not None else "---"
+    coord_txt = (nm(d["dist_coord"]) if DESTINO_LAT is not None
+                 else "preencha DESTINO_LAT/LON")
+    L.append(f"   {CINZA}Fontes       : coordenadas={coord_txt}  |  "
+             f"ete={nm(d['dist_ete'])}  |  alvo={nm(d['dist_alvo'])}{RESET}")
+    lat_txt = f"{d['lat']:.4f}" if isinstance(d["lat"], (int, float)) else "---"
+    lon_txt = f"{d['lon']:.4f}" if isinstance(d["lon"], (int, float)) else "---"
+    L.append(f"   {CINZA}Posição      : lat {lat_txt}  lon {lon_txt}{RESET}")
+    if d["prox_id"] or d["prox_dist"] is not None:
+        pd_txt = f"{d['prox_dist']:.1f} NM" if d["prox_dist"] is not None else "---"
+        t_wp = tempo_ate_wp(d)
+        t_txt = f" ({t_wp:.0f}s de voo)" if t_wp is not None else ""
+        if e.get("perto_wp"):
+            L.append(f"   {AMARELO}Próximo WP   : {d['prox_id'] or '---'} a {pd_txt}{t_txt}"
+                     f"  -> limitado a {TAXA_PERTO_WP}x para a curva{RESET}")
+        else:
+            L.append(f"   Próximo WP   : {d['prox_id'] or '---'} a {pd_txt}{t_txt}"
+                     f"   {CINZA}(limita a {TAXA_PERTO_WP}x a {TEMPO_ANTES_WP}s){RESET}")
+    L.append("")
+
+    L.append(f"{NEGRITO} EVENTOS / COMANDOS{RESET}")
+    L.extend(f"   {x}" for x in eventos)
+    if not eventos:
+        L.append(f"   {CINZA}(nenhum ainda){RESET}")
+
+    print("\033[H\033[J" + "\n".join(L), flush=True)
+
+
+# ---------------- ESC direto na janela do simulador ----------------
+ESC_PROPRIO_ATE = {"t": 0.0}    # ESC enviado pelo script: não confundir com o do jogador
+
+
+def achar_janela_simulador():
+    """Procura a janela do Flight Simulator. Devolve (hwnd, título) ou (None, None)."""
+    if os.name != "nt":
+        return None, None
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    achadas = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def cada(hwnd, _lparam):
+        if user32.IsWindowVisible(hwnd):
+            n = user32.GetWindowTextLengthW(hwnd)
+            if n:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                user32.GetWindowTextW(hwnd, buf, n + 1)
+                if "flight simulator" in buf.value.lower():
+                    achadas.append((hwnd, buf.value))
+        return True
+
+    user32.EnumWindows(cada, 0)
+    # prefere a janela do próprio jogo a, por exemplo, uma aba de navegador
+    achadas.sort(key=lambda a: not a[1].lower().startswith("microsoft flight simulator"))
+    return achadas[0] if achadas else (None, None)
+
+
+def apertar_esc_no_simulador():
+    """
+    Traz a janela do simulador para a frente e aperta ESC nela.
+    Devolve (ok, mensagem).
+    """
+    ESC_PROPRIO_ATE["t"] = time.time() + 1.5
+    hwnd, titulo = achar_janela_simulador()
+    if hwnd:
+        import ctypes
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        VK_MENU, VK_ESCAPE, SCAN_ESC, KEYUP = 0x12, 0x1B, 0x01, 0x0002
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)                 # restaura se minimizada
+        # o Windows só deixa trocar o foco depois de uma tecla: um ALT rápido resolve
+        user32.keybd_event(VK_MENU, 0, 0, 0)
+        user32.keybd_event(VK_MENU, 0, KEYUP, 0)
+        user32.SetForegroundWindow(hwnd)
+        time.sleep(0.4)
+        if user32.GetForegroundWindow() != hwnd:
+            return False, f"não consegui trazer '{titulo}' para a frente"
+        user32.keybd_event(VK_ESCAPE, SCAN_ESC, 0, 0)  # ESC com código de varredura
+        time.sleep(0.05)
+        user32.keybd_event(VK_ESCAPE, SCAN_ESC, KEYUP, 0)
+        return True, f"ESC enviado para '{titulo}'"
+    if keyboard is not None:
+        keyboard.send("esc")
+        return True, "janela do simulador não encontrada; ESC enviado para a janela em foco"
+    return False, "janela do simulador não encontrada e biblioteca keyboard ausente"
+
+
+# ---------------- Janela de ajustes (Tkinter) ----------------
+USAR_JANELA = True              # False = só o painel no terminal
+ARQUIVO_AJUSTES = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "ajustes_piloto.json")
+PARAR = threading.Event()       # avisa o laço principal para encerrar
+PEDIDOS = {"despausar": False}  # pedidos da janela para o laço principal
+ULTIMO = {"d": None}            # últimas leituras, para a janela mostrar
+
+TAXAS = (1, 2, 4, 8, 16, 32)
+# (grupo, variável, rótulo, passo ou lista de valores, mínimo, máximo, medida ao vivo)
+AJUSTAVEIS = [
+    ("Bank (rolagem)", "VAR_BANK_OK", "Média máx. para subir a taxa (°/s)", 0.1, 0, 20, "var_bank"),
+    ("Bank (rolagem)", "VAR_BANK_RUIM", "Pico para descer a 2x (°/s)", 0.1, 0, 30, "pico_bank"),
+    ("Pitch (arfagem)", "VAR_PITCH_OK", "Média máx. para subir a taxa (°/s)", 0.1, 0, 20, "var_pitch"),
+    ("Pitch (arfagem)", "VAR_PITCH_RUIM", "Pico para descer a 2x (°/s)", 0.1, 0, 30, "pico_pitch"),
+    ("VS (velocidade vertical)", "VAR_VS_OK", "Média máx. para subir a taxa (fpm/s)", 10, 0, 2000, "var_vs"),
+    ("VS (velocidade vertical)", "VAR_VS_RUIM", "Pico para descer a 2x (fpm/s)", 10, 0, 5000, "pico_vs"),
+    ("Medição", "JANELA_ESTAB", "Janela de medição (s)", 0.1, 0.3, 10, None),
+    ("Aceleração", "TAXA_ALTA", "Taxa máxima deste avião (x)", TAXAS, 1, 32, "taxa"),
+    ("Aceleração", "TEMPO_ESTAVEL_POR_TAXA[1]", "Estável em 1x antes de subir (s)", 0.5, 0, 60, None),
+    ("Aceleração", "TEMPO_ESTAVEL_POR_TAXA[2]", "Estável em 2x antes de subir (s)", 0.5, 0, 60, None),
+    ("Aceleração", "TEMPO_ESTAVEL_POR_TAXA[4]", "Estável em 4x antes de subir (s)", 0.5, 0, 60, None),
+    ("Aceleração", "TEMPO_ESTAVEL_POR_TAXA[8]", "Estável em 8x antes de subir (s)", 0.5, 0, 60, None),
+    ("Rota (modo HDG)", "GANHO_INTERCEPTO", "Ganho da interceptação", 0.5, 0, 20, None),
+    ("Rota (modo HDG)", "MAX_INTERCEPTO", "Interceptação máxima (°)", 5, 0, 90, None),
+    ("Rota (modo HDG)", "ZONA_MORTA_HDG", "Só gira o HDG acima de (°)", 0.5, 0, 20, None),
+    ("Rota (modo HDG)", "TEMPO_ANTES_WP", "Reduz a taxa a X s do waypoint", 10, 0, 900, "t_wp"),
+    ("Rota (modo HDG)", "TAXA_PERTO_WP", "Taxa máxima perto do waypoint (x)", TAXAS, 1, 32, None),
+    ("Chegada", "DISTANCIA_MENU_NM", "Abre o menu a X NM do destino", 1, 0, 500, "dist_destino"),
+]
+BOOLEANOS = [
+    ("Rota (modo HDG)", "CORRIGIR_DESVIO", "Corrigir vento e desvio da rota"),
+    ("Rota (modo HDG)", "REDUZIR_PERTO_WP", "Reduzir a taxa perto do waypoint"),
+    ("Aceleração", "EXIGIR_AP", "Só acelerar com o piloto automático ligado"),
+]
+NAO_SALVAR = {"TAXA_ALTA"}      # depende do avião: vem de TAXA_MAXIMA_POR_AVIAO
+
+
+def obter(nome):
+    if "[" in nome:
+        base, chave = nome[:-1].split("[")
+        return globals()[base].get(int(chave))
+    return globals()[nome]
+
+
+def definir(nome, valor):
+    if "[" in nome:
+        base, chave = nome[:-1].split("[")
+        globals()[base][int(chave)] = valor
+    else:
+        globals()[nome] = valor
+
+
+PADROES = {n[1]: obter(n[1]) for n in AJUSTAVEIS}
+PADROES.update({b[1]: obter(b[1]) for b in BOOLEANOS})
+
+
+def carregar_ajustes():
+    """Lê ajustes_piloto.json (se existir) e aplica por cima dos padrões."""
+    try:
+        with open(ARQUIVO_AJUSTES, encoding="utf-8") as f:
+            dados = json.load(f)
+    except FileNotFoundError:
+        return 0
+    except Exception as ex:
+        print(f"Não consegui ler {ARQUIVO_AJUSTES}: {ex}")
+        return 0
+    aplicados = 0
+    for nome, valor in dados.items():
+        if nome in PADROES and nome not in NAO_SALVAR:
+            definir(nome, valor)
+            aplicados += 1
+    return aplicados
+
+
+def salvar_ajustes():
+    dados = {n: obter(n) for n in PADROES if n not in NAO_SALVAR}
+    with open(ARQUIVO_AJUSTES, "w", encoding="utf-8") as f:
+        json.dump(dados, f, indent=2, ensure_ascii=False)
+
+
+def converter(texto_valor, item):
+    """Texto do campo -> número válido (aceita vírgula). Devolve None se inválido."""
+    _, nome, _, passo, minimo, maximo, _ = item
+    try:
+        v = float(str(texto_valor).replace(",", "."))
+    except ValueError:
+        return None
+    if not (minimo <= v <= maximo):
+        return None
+    padrao = PADROES[nome]
+    if isinstance(passo, tuple) or (isinstance(padrao, int) and not isinstance(padrao, bool)
+                                    and float(v).is_integer()):
+        v = int(v)
+    return v
+
+
+def numero_txt(v):
+    if isinstance(v, float):
+        return f"{v:g}"
+    return str(v)
+
+
+def abrir_janela(trabalho):
+    raiz = tk.Tk()
+    raiz.title("Piloto auxiliar - ajustes ao vivo")
+    try:
+        raiz.attributes("-topmost", True)   # fica por cima do simulador
+    except Exception:
+        pass
+    quadro = ttk.Frame(raiz, padding=10)
+    quadro.grid(sticky="nsew")
+
+    campos, medidas, por_codigo = {}, {}, {"ativo": False}
+    status = tk.StringVar(value="Mudanças valem na hora. Salvar = usar também na próxima vez.")
+    linha = 0
+    grupo_atual = None
+
+    def cabecalho(grupo):
+        nonlocal linha
+        ttk.Label(quadro, text=grupo, font=("Segoe UI", 10, "bold")).grid(
+            row=linha, column=0, columnspan=3, sticky="w", pady=(8, 2))
+        linha += 1
+
+    def aplicar(item, var):
+        if por_codigo["ativo"]:
+            return
+        valor = converter(var.get(), item)
+        if valor is None:
+            status.set(f"Valor inválido em '{item[2]}' (aceito: {item[4]} a {item[5]}).")
+            return
+        definir(item[1], valor)
+        status.set(f"{item[2]} = {numero_txt(valor)}")
+
+    for item in AJUSTAVEIS:
+        grupo, nome, rotulo, passo, minimo, maximo, medida = item
+        if grupo != grupo_atual:
+            cabecalho(grupo)
+            grupo_atual = grupo
+        ttk.Label(quadro, text=rotulo).grid(row=linha, column=0, sticky="w", padx=(10, 6))
+        var = tk.StringVar(value=numero_txt(obter(nome)))
+        if isinstance(passo, tuple):
+            caixa = ttk.Spinbox(quadro, values=passo, textvariable=var, width=8, wrap=False)
+        else:
+            caixa = ttk.Spinbox(quadro, from_=minimo, to=maximo, increment=passo,
+                                textvariable=var, width=8)
+        caixa.grid(row=linha, column=1, sticky="w")
+        var.trace_add("write", lambda *_a, it=item, v=var: aplicar(it, v))
+        rot_medida = ttk.Label(quadro, text="", width=24)
+        rot_medida.grid(row=linha, column=2, sticky="w", padx=(8, 0))
+        campos[nome] = var
+        medidas[nome] = (rot_medida, medida)
+        linha += 1
+
+    booleanos = {}
+    for grupo, nome, rotulo in BOOLEANOS:
+        var = tk.BooleanVar(value=bool(obter(nome)))
+
+        def alternar(n=nome, v=var, r=rotulo):
+            definir(n, bool(v.get()))
+            status.set(f"{r}: {'ligado' if v.get() else 'desligado'}")
+        ttk.Checkbutton(quadro, text=f"{rotulo}  ({grupo})", variable=var,
+                        command=alternar).grid(row=linha, column=0, columnspan=3,
+                                               sticky="w", padx=(10, 0))
+        booleanos[nome] = var
+        linha += 1
+
+    def preencher_campos():
+        por_codigo["ativo"] = True
+        for nome, var in campos.items():
+            var.set(numero_txt(obter(nome)))
+        for nome, var in booleanos.items():
+            var.set(bool(obter(nome)))
+        por_codigo["ativo"] = False
+
+    def salvar():
+        try:
+            salvar_ajustes()
+            status.set(f"Salvo em {ARQUIVO_AJUSTES}")
+        except Exception as ex:
+            status.set(f"Erro ao salvar: {ex}")
+
+    def restaurar():
+        taxa_alta = TAXA_ALTA
+        for nome, valor in PADROES.items():
+            if nome not in NAO_SALVAR:
+                definir(nome, valor)
+        definir("TAXA_ALTA", taxa_alta)
+        preencher_campos()
+        status.set("Valores padrão restaurados (clique em Salvar para manter).")
+
+    botoes = ttk.Frame(quadro)
+    botoes.grid(row=linha, column=0, columnspan=3, sticky="w", pady=(10, 4))
+    ttk.Button(botoes, text="Salvar", command=salvar).grid(row=0, column=0, padx=(0, 6))
+    ttk.Button(botoes, text="Restaurar padrão", command=restaurar).grid(row=0, column=1)
+
+    def testar_esc():
+        status.set("Testando: trazendo o simulador para a frente em 1 s...")
+
+        def agora_vai():
+            try:
+                ok, msg = apertar_esc_no_simulador()
+            except Exception as ex:
+                ok, msg = False, str(ex)
+            status.set(("OK: " if ok else "FALHOU: ") + msg)
+        raiz.after(1000, agora_vai)
+    ttk.Button(botoes, text="Testar ESC", command=testar_esc).grid(row=0, column=2, padx=(6, 0))
+
+    def despausar():
+        PEDIDOS["despausar"] = True
+        status.set("Pedido enviado: despausar o simulador.")
+    ttk.Button(botoes, text="Despausar simulador", command=despausar).grid(
+        row=0, column=3, padx=(6, 0))
+    linha += 1
+    ttk.Label(quadro, textvariable=status, wraplength=480, foreground="#555").grid(
+        row=linha, column=0, columnspan=3, sticky="w")
+
+    taxa_vista = {"v": None}
+
+    def atualizar():
+        d = ULTIMO["d"]
+        # a taxa máxima muda sozinha ao detectar o avião: reflete no campo
+        if taxa_vista["v"] != TAXA_ALTA:
+            taxa_vista["v"] = TAXA_ALTA
+            por_codigo["ativo"] = True
+            campos["TAXA_ALTA"].set(numero_txt(TAXA_ALTA))
+            por_codigo["ativo"] = False
+        for nome, (rotulo_w, chave) in medidas.items():
+            if not chave:
+                continue
+            valor = None
+            if d is not None:
+                valor = tempo_ate_wp(d) if chave == "t_wp" else d.get(chave)
+            if valor is None:
+                rotulo_w.configure(text="agora: ---", foreground="gray")
+                continue
+            texto_v = f"agora: {valor:.0f}" if abs(valor) >= 100 else f"agora: {valor:.2f}"
+            cor = "gray"
+            limite = obter(nome)
+            if chave.startswith("var_"):
+                cor = "green" if valor < limite else "#c08000"
+            elif chave.startswith("pico_"):
+                cor = "red" if valor > limite else "green"
+            rotulo_w.configure(text=texto_v, foreground=cor)
+        if PARAR.is_set() and not trabalho.is_alive():
+            raiz.destroy()
+            return
+        raiz.after(300, atualizar)
+
+    def fechar():
+        PARAR.set()
+        raiz.destroy()
+
+    raiz.protocol("WM_DELETE_WINDOW", fechar)
+    raiz.after(300, atualizar)
+    raiz.mainloop()
+
+
+# ---------------- Programa principal ----------------
+def main():
+    sm = SimConnect()
+    aq = AircraftRequests(sm, _time=50)
+    ae = AircraftEvents(sm)
+
+    global TAXA_ALTA
+    nome_aviao = " ".join(filter(None, (texto(ler(aq, "TITLE")),
+                                        texto(ler(aq, "ATC_MODEL")))))
+    TAXA_ALTA = taxa_maxima_para(nome_aviao)
+    hdg_inc = ae.find("HEADING_BUG_INC")
+    hdg_dec = ae.find("HEADING_BUG_DEC")
+    taxa_mais = ae.find("SIM_RATE_INCR")   # dobra a taxa (1→2→4→8→16)
+    taxa_menos = ae.find("SIM_RATE_DECR")  # divide a taxa por 2
+    pausar_sim = ae.find("PAUSE_ON")
+    despausar_sim = ae.find("PAUSE_OFF")
+
+    e = {
+        # HDG
+        "modo": "auto",
+        "ultimo_enviado": None,
+        "momento_envio": 0.0,
+        "crs_quando_pausou": None,
+        "alvo_tentado": None,
+        # aceleração
+        "estavel_desde": None,
+        "momento_taxa": 0.0,
+        "preparando_curva": False,
+        "perto_wp": False,
+        "limite": None,
+        "deriva": None,
+        # chegada
+        "chegada_feita": False,
+        # pausa
+        "pausado": False,
+        "pedido_pausa": False,   # setado pelo atalho global (outra thread)
+        "pedido_esc": False,     # setado quando o jogador aperta ESC
+        "atalho_ativo": False,
+    }
+    leituras = 0
+    e["aviao"] = texto(ler(aq, "TITLE")) or nome_aviao or None
+    registrar("Script iniciado e conectado ao simulador.", VERDE)
+    registrar(f"Avião: {e['aviao'] or 'não identificado'} -> máximo {TAXA_ALTA}x.", VERDE)
+
+    def pedir_pausa():
+        e["pedido_pausa"] = True
+
+    if keyboard is not None:
+        try:
+            keyboard.add_hotkey(ATALHO_GLOBAL, pedir_pausa)
+            if ESC_DESCE_PARA_1X:
+                # não bloqueia a tecla: o ESC continua abrindo o menu normalmente
+                keyboard.on_press_key(
+                    "esc", lambda _ev: (time.time() > ESC_PROPRIO_ATE["t"]
+                                        and e.__setitem__("pedido_esc", True)))
+            e["atalho_ativo"] = True
+            registrar(f"Atalho global {ATALHO_GLOBAL.upper()} ativo.", CINZA)
+        except Exception as ex:
+            registrar(f"Atalho global indisponível ({ex}). Use P no terminal.", AMARELO)
+
+    def alternar_pausa():
+        e["pausado"] = not e["pausado"]
+        e["estavel_desde"] = None
+        e["preparando_curva"] = False
+        if e["pausado"]:
+            registrar(f"PAUSA: descendo para {TAXA_PAUSA}x e segurando.", AMARELO)
+        else:
+            registrar("RETOMADO: volta a acelerar quando estiver estável.", VERDE)
+
+    def mudar_taxa(subir, motivo, cor=""):
+        """Manda um degrau de taxa, respeitando a espera entre comandos."""
+        if time.time() - e["momento_taxa"] < ESPERA_APOS_TAXA:
+            return False
+        (taxa_mais if subir else taxa_menos)()
+        e["momento_taxa"] = time.time()
+        registrar(f"COMANDO {'SIM_RATE_INCR' if subir else 'SIM_RATE_DECR'}: {motivo}", cor)
+        return True
+
+    def ir_para_1x(taxa_atual, motivo):
+        """Desce direto para 1x (vários comandos seguidos) e para de acelerar."""
+        taxa = taxa_atual or 1
+        enviados = 0
+        while taxa > 1:
+            taxa_menos()
+            taxa /= 2
+            enviados += 1
+            time.sleep(0.3)
+        if enviados:
+            registrar(f"COMANDO SIM_RATE_DECR x{enviados}: 1x ({motivo}).", AMARELO)
+        e["momento_taxa"] = time.time()
+        if not e["pausado"]:
+            e["pausado"] = True
+            e["estavel_desde"] = None
+            e["preparando_curva"] = False
+            registrar("Aceleração parada. Aperte P para retomar.", AMARELO)
+
+    try:
+        while not PARAR.is_set():
+            # ---- teclas ----
+            if msvcrt is not None:
+                while msvcrt.kbhit():
+                    tecla = msvcrt.getwch()
+                    if tecla.lower() == "p":
+                        alternar_pausa()
+                    elif tecla.lower() == "d":
+                        PEDIDOS["despausar"] = True
+                    elif (tecla == "\x1b" and ESC_DESCE_PARA_1X
+                          and time.time() > ESC_PROPRIO_ATE["t"]):
+                        e["pedido_esc"] = True
+            if e["pedido_pausa"]:
+                e["pedido_pausa"] = False
+                alternar_pausa()
+
+            if PEDIDOS["despausar"]:
+                PEDIDOS["despausar"] = False
+                despausar_sim()
+                registrar("COMANDO PAUSE_OFF: simulador despausado "
+                          "(aceleração continua parada; P para retomar).", VERDE)
+
+            if e["pedido_esc"]:
+                e["pedido_esc"] = False
+                registrar("ESC apertado.", AMARELO)
+                ir_para_1x(ler(aq, "SIMULATION_RATE"), "menu aberto")
+
+            inicio_leitura = time.time()
+            d = escolher_distancia(completar_vs(ler_tudo(aq)))
+            e["ciclo"] = time.time() - inicio_leitura
+            leituras += 1
+            ULTIMO["d"] = d
+            agora = time.time()
+
+            # ================= 0) Chegada a 30 NM =================
+            dist = d["dist_destino"]
+            if (not e["chegada_feita"] and dist is not None and not d["chao"]
+                    and dist <= DISTANCIA_MENU_NM):
+                e["chegada_feita"] = True
+                registrar(f"Faltam {dist:.1f} NM para o destino.", AMARELO)
+                # 1) desce para 1x e para de acelerar
+                ir_para_1x(d["taxa"], f"{DISTANCIA_MENU_NM} NM do destino")
+                d["taxa"] = 1
+                # 3) abre o menu (ESC) ou pausa
+                feito = False
+                if ACAO_CHEGADA == "menu":
+                    try:
+                        feito, msg = apertar_esc_no_simulador()
+                        registrar(f"COMANDO ESC: {msg}.", VERDE if feito else AMARELO)
+                    except Exception as ex:
+                        registrar(f"Não consegui apertar ESC ({ex}).", AMARELO)
+                    time.sleep(0.2)
+                    e["pedido_esc"] = False  # o ESC foi nosso, não do jogador
+                if not feito:
+                    pausar_sim()
+                    registrar("COMANDO PAUSE_ON: simulador pausado.", VERDE)
+
+            # ================= 1) HDG = CRS =================
+            if d["crs"] is not None and d["hdg"] is not None:
+                crs, hdg = d["crs"], d["hdg"]
+                alvo = calcular_hdg_alvo(d, e)
+                assentou = agora - e["momento_envio"] > ESPERA_APOS_ENVIO
+
+                if e["modo"] == "auto":
+                    if (e["ultimo_enviado"] is not None and assentou
+                            and diferenca(hdg, e["ultimo_enviado"]) > TOLERANCIA):
+                        e["modo"] = "manual"
+                        e["crs_quando_pausou"] = crs
+                        e["preparando_curva"] = False
+                        registrar(f"Jogador ajustou HDG para {hdg:.0f}°. "
+                                  f"Sincronização pausada.", AMARELO)
+
+                    elif (assentou
+                          and diferenca(hdg, alvo) > max(PRECISAO,
+                                                         ZONA_MORTA_HDG if CORRIGIR_DESVIO else 0)
+                          and alvo != e["alvo_tentado"]):
+                        curva = diferenca(hdg, alvo)
+                        taxa = d["taxa"] or 1
+                        if (REDUZIR_ANTES_DA_CURVA and curva > CURVA_GRANDE
+                                and taxa > TAXA_SEGURA and not e["pausado"]):
+                            # curva grande em alta velocidade: reduz primeiro
+                            if not e["preparando_curva"]:
+                                registrar(f"Curva de {curva:.0f}° à frente: "
+                                          f"reduzindo para {TAXA_SEGURA}x antes.", AMARELO)
+                            e["preparando_curva"] = True
+                            e["estavel_desde"] = None
+                            mudar_taxa(False, f"preparando curva ({taxa:g}x)", AMARELO)
+                        else:
+                            e["preparando_curva"] = False
+                            e["alvo_tentado"] = alvo
+                            _, icp, der, _ = d.get("alvo_det", (crs, 0, 0, alvo))
+                            registrar(f"Girando HDG {hdg:.0f}° -> {alvo}° "
+                                      f"(CRS {crs:.0f}° {icp:+.0f}° interc. {-der:+.0f}° vento)...")
+                            desenhar(e, d, leituras)
+                            final, cliques = girar_ate(aq, hdg_inc, hdg_dec, alvo)
+                            e["ultimo_enviado"] = round(final) if final is not None else alvo
+                            e["momento_envio"] = time.time()
+                            if curva > CURVA_GRANDE:
+                                e["estavel_desde"] = None  # espera a curva terminar
+                            ok = final is not None and diferenca(final, alvo) <= PRECISAO
+                            registrar(f"COMANDO INC/DEC x{cliques}: HDG agora {final:.0f}°"
+                                      if final is not None else
+                                      f"COMANDO INC/DEC x{cliques}: sem leitura",
+                                      VERDE if ok else AMARELO)
+                            d = escolher_distancia(completar_vs(ler_tudo(aq, forcar_lento=True)))  # dados frescos
+                            agora = time.time()
+
+                elif e["modo"] == "manual":
+                    if (RETOMAR_QUANDO_CRS_MUDAR
+                            and diferenca(crs, e["crs_quando_pausou"]) > MUDANCA_DE_PERNA):
+                        e["modo"] = "auto"
+                        e["ultimo_enviado"] = None
+                        e["alvo_tentado"] = None
+                        registrar(f"Nova perna (CRS {crs:.0f}°). "
+                                  f"Sincronização retomada.", VERDE)
+
+            # ================= 2) Aceleração =================
+            taxa = d["taxa"]
+            motivo = motivo_instavel(d)
+
+            # limite da taxa: menor perto do waypoint
+            t_wp = tempo_ate_wp(d)
+            perto = (REDUZIR_PERTO_WP and t_wp is not None and t_wp < TEMPO_ANTES_WP)
+            if perto and not e["perto_wp"]:
+                registrar(f"Waypoint {d.get('prox_id') or ''} a {t_wp:.0f}s de voo: "
+                          f"limitando a {TAXA_PERTO_WP}x para a curva.", AMARELO)
+            elif not perto and e["perto_wp"]:
+                registrar(f"Waypoint passado. Liberado até {TAXA_ALTA}x.", VERDE)
+            e["perto_wp"] = perto
+            limite = min(TAXA_ALTA, TAXA_PERTO_WP) if perto else TAXA_ALTA
+            e["limite"] = limite
+            if e["pausado"]:
+                if taxa is not None and taxa > TAXA_PAUSA:
+                    mudar_taxa(False, f"pausa ({taxa:g}x)", AMARELO)
+            elif taxa is not None and not e["preparando_curva"]:
+                if motivo:
+                    e["estavel_desde"] = None
+                    if taxa > TAXA_SEGURA and time.time() - e["momento_taxa"] >= ESPERA_APOS_TAXA:
+                        # desce direto até 2x, com os comandos em sequência
+                        t, n = taxa, 0
+                        while t > TAXA_SEGURA:
+                            taxa_menos()
+                            t /= 2
+                            n += 1
+                            time.sleep(0.15)
+                        e["momento_taxa"] = time.time()
+                        registrar(f"COMANDO SIM_RATE_DECR x{n}: {taxa:g}x -> {t:g}x "
+                                  f"(instável: {motivo})", VERMELHO)
+                    elif (taxa < TAXA_SEGURA and not d["chao"]
+                          and (d["ap"] or not EXIGIR_AP)):
+                        mudar_taxa(True, f"subindo até {TAXA_SEGURA}x")
+
+                elif taxa > limite:
+                    if time.time() - e["momento_taxa"] >= ESPERA_APOS_TAXA:
+                        # desce direto até o limite
+                        t, n = taxa, 0
+                        while t > limite:
+                            taxa_menos()
+                            t /= 2
+                            n += 1
+                            time.sleep(0.15)
+                        e["momento_taxa"] = time.time()
+                        razao = "perto do waypoint" if perto else f"limite de {TAXA_ALTA}x"
+                        registrar(f"COMANDO SIM_RATE_DECR x{n}: {taxa:g}x -> {t:g}x ({razao})",
+                                  AMARELO)
+
+                elif esta_estavel(d):
+                    e["estavel_desde"] = e["estavel_desde"] or agora
+                    espera = tempo_para_subir(taxa)
+                    if (agora - e["estavel_desde"] >= espera
+                            and taxa < limite):
+                        if mudar_taxa(True, f"estável, {taxa:g}x -> {taxa * 2:g}x", VERDE):
+                            e["estavel_desde"] = agora  # sobe um degrau por vez
+                else:
+                    # zona intermediária: mantém a taxa, mas zera a contagem
+                    # (precisa ficar estável o tempo todo para subir)
+                    e["estavel_desde"] = None
+
+            desenhar(e, d, leituras)
+            time.sleep(INTERVALO)
+    except KeyboardInterrupt:
+        print("\nEncerrado.")
+    finally:
+        PARAR.set()
+        if keyboard is not None:
+            try:
+                keyboard.unhook_all_hotkeys()
+            except Exception:
+                pass
+        sm.exit()
+
+
+def rodar_em_segundo_plano():
+    try:
+        main()
+    except Exception:
+        import traceback
+        traceback.print_exc()
+    finally:
+        PARAR.set()
+
+
+if __name__ == "__main__":
+    n = carregar_ajustes()
+    if n:
+        print(f"{n} ajuste(s) carregado(s) de {ARQUIVO_AJUSTES}")
+    if USAR_JANELA and tk is not None:
+        trabalho = threading.Thread(target=rodar_em_segundo_plano, daemon=True)
+        trabalho.start()
+        try:
+            abrir_janela(trabalho)
+        except KeyboardInterrupt:
+            pass
+        PARAR.set()
+        trabalho.join(timeout=3)
+        print("\nEncerrado.")
+    else:
+        if USAR_JANELA:
+            print("Tkinter não disponível: rodando só no terminal.")
+        main()
