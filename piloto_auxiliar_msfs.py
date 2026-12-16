@@ -61,9 +61,12 @@ INTERVALO = 0.1                 # segundos entre leituras rápidas
 USAR_ROTACAO = True             # usa a velocidade de rotação instantânea do simulador
 
 # --- HDG ---
-TOLERANCIA = 0.1                # graus: mudança no HDG que conta como ajuste do jogador
+TOLERANCIA = 0.1                # (mantido por compatibilidade)
+TOLERANCIA_JOGADOR = 2.0        # graus: o HDG precisa mudar isso para contar como ajuste seu
+CONFIRMACOES_JOGADOR = 2        # leituras seguidas com o HDG mudado para confirmar
+RETOMAR_APOS_S = 60             # s sem você mexer no HDG para voltar ao automático (0 = nunca)
 PRECISAO = 0.1                  # graus: o HDG tem que ficar no CRS arredondado
-ESPERA_APOS_ENVIO = 1.5         # segundos para o simulador aplicar o ajuste do HDG
+ESPERA_APOS_ENVIO = 3.0         # segundos para o knob parar de andar depois de girar
 RETOMAR_QUANDO_CRS_MUDAR = True # volta ao automático quando a perna mudar
 MUDANCA_DE_PERNA = 5.0          # graus de mudança no CRS que contam como nova perna
 # Correção de rota (para voar em modo HDG): HDG = CRS + interceptação - deriva
@@ -179,14 +182,53 @@ def em_graus(v):
     return None if v is None else v % 360
 
 
+# Unidade dos ângulos que a biblioteca SimConnect entrega (proa, trilha, CRS
+# do GPS, bank, pitch, rotação). Uma atualização pode mudar de radianos para graus.
+#   "auto"     = detecta sozinho (valor acima de 6,28 só existe em graus)
+#   "radianos" ou "graus" = força
+UNIDADE_ANGULOS = "auto"
+_unidade = {"graus": False, "detectado_em": None}
+
+
+def angulos_em_graus():
+    if UNIDADE_ANGULOS == "graus":
+        return True
+    if UNIDADE_ANGULOS == "radianos":
+        return False
+    return _unidade["graus"]
+
+
+def observar_unidade(*brutos):
+    """Proa/trilha/CRS acima de 2π só podem estar em graus."""
+    if UNIDADE_ANGULOS != "auto" or _unidade["graus"]:
+        return
+    for v in brutos:
+        if isinstance(v, (int, float)) and abs(v) > 2 * math.pi + 0.1:
+            _unidade["graus"] = True
+            _unidade["detectado_em"] = v
+            return
+
+
 def de_radianos(v):
-    """Valor que vem em radianos (ex.: trilha do GPS, proa do avião)."""
-    return None if v is None else math.degrees(v) % 360
+    """Direção (proa, trilha, CRS do GPS) -> graus 0-360, na unidade detectada."""
+    if v is None:
+        return None
+    return (v if angulos_em_graus() else math.degrees(v)) % 360
 
 
 def angulo_de_radianos(v):
-    """Ângulo com sinal (bank, pitch): radianos -> graus, sem % 360."""
-    return None if v is None else math.degrees(v)
+    """Ângulo com sinal (bank, pitch) -> graus, na unidade detectada."""
+    if v is None:
+        return None
+    return v if angulos_em_graus() else math.degrees(v)
+
+
+def rotacao_graus_s(v):
+    """Velocidade de rotação -> °/s. Valores absurdos (> 90°/s) são ignorados."""
+    if not isinstance(v, (int, float)):
+        return None
+    r = abs(v if angulos_em_graus() else math.degrees(v))
+    return r if r <= 90 else None
 
 
 def diferenca(a, b):
@@ -275,6 +317,8 @@ def atualizar_lentas(aq, todas=False):
 
 def montar_lentas():
     b = lento["brutos"]
+    observar_unidade(b.get("proa_bruto"), b.get("trilha_bruto"),
+                     b.get("gps_track"), b.get("brg_bruto"))
     if b.get("gps_drives"):
         crs, fonte = de_radianos(b.get("gps_track")), "GPS"
     else:
@@ -330,8 +374,8 @@ def ler_tudo(aq, forcar_lento=False):
         "bruto": (bank_bruto, pitch_bruto, vs, d.get("ap_bruto")),
         "rot_bruto": (rot_rolagem, rot_arfagem),
         # velocidade de rotação instantânea, em °/s de voo (vem em rad/s)
-        "rot_bank": abs(math.degrees(rot_rolagem)) if rot_rolagem is not None else None,
-        "rot_pitch": abs(math.degrees(rot_arfagem)) if rot_arfagem is not None else None,
+        "rot_bank": rotacao_graus_s(rot_rolagem),
+        "rot_pitch": rotacao_graus_s(rot_arfagem),
         "acel_bruto": acel_vert,
         # aceleração vertical = quanto a VS está mudando, em fpm por segundo de voo
         "acel_vs": abs(acel_vert) * 60 if isinstance(acel_vert, (int, float)) else None,
@@ -680,6 +724,7 @@ def desenhar(e, d, leituras):
     L.append(f"{NEGRITO}=== Piloto auxiliar: HDG = CRS + aceleração ==={RESET}")
     atalho = f" ou {ATALHO_GLOBAL.upper()} no simulador" if e["atalho_ativo"] else ""
     L.append(f" {CINZA}P = pausar/retomar aceleração{atalho}   |   D = despausar o simulador"
+             f"   |   H = HDG automático"
              f"   |   Ctrl+C = sair{RESET}")
     L.append("")
     ok = d["crs"] is not None and d["hdg"] is not None
@@ -712,9 +757,14 @@ def desenhar(e, d, leituras):
         txt = "HDG corrige vento e desvio" if CORRIGIR_DESVIO else "HDG segue o CRS"
         L.append(f"   Modo        : {VERDE}AUTOMÁTICO{RESET} ({txt})")
     else:
-        retoma = (f"retoma quando CRS sair de {e['crs_quando_pausou']:.0f}° ±{MUDANCA_DE_PERNA:.0f}°"
-                  if RETOMAR_QUANDO_CRS_MUDAR else "não retoma sozinho")
-        L.append(f"   Modo        : {AMARELO}MANUAL{RESET} ({retoma})")
+        partes = []
+        if RETOMAR_APOS_S:
+            falta = max(0, RETOMAR_APOS_S - (time.time() - e.get("manual_desde", 0)))
+            partes.append(f"volta em {falta:.0f}s se você não mexer")
+        if RETOMAR_QUANDO_CRS_MUDAR:
+            partes.append("ou na próxima perna")
+        partes.append("H = voltar agora")
+        L.append(f"   Modo        : {AMARELO}MANUAL{RESET} ({', '.join(partes)})")
     L.append("")
 
     # --- Aceleração ---
@@ -780,6 +830,12 @@ def desenhar(e, d, leituras):
     L.append(f"   No chão     : {sim_nao(d['chao'])}")
     b, pt, v, a = d["bruto"]
     L.append(f"   {CINZA}Bruto       : bank={b!r}  pitch={pt!r}  VS={v!r}  AP={a!r}{RESET}")
+    if UNIDADE_ANGULOS == "auto":
+        uni = ("GRAUS (detectado: chegou " + f"{_unidade['detectado_em']:.1f})"
+               if _unidade["graus"] else "radianos (padrão; muda sozinho se vier em graus)")
+    else:
+        uni = f"{UNIDADE_ANGULOS} (fixado em UNIDADE_ANGULOS)"
+    L.append(f"   {CINZA}Ângulos     : {uni}{RESET}")
     rr, rp = d.get("rot_bruto", (None, None))
     L.append(f"   {CINZA}Rotação     : rolagem {fmt(d.get('rot_bank'), '°/s', 2).strip()}  "
              f"arfagem {fmt(d.get('rot_pitch'), '°/s', 2).strip()}   "
@@ -916,7 +972,7 @@ USAR_JANELA = True              # False = só o painel no terminal
 ARQUIVO_AJUSTES = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                "ajustes_piloto.json")
 PARAR = threading.Event()       # avisa o laço principal para encerrar
-PEDIDOS = {"despausar": False}  # pedidos da janela para o laço principal
+PEDIDOS = {"despausar": False, "hdg_auto": False}  # pedidos da janela para o laço principal
 ULTIMO = {"d": None}            # últimas leituras, para a janela mostrar
 
 TAXAS = (1, 2, 4, 8, 16, 32)
@@ -937,6 +993,8 @@ AJUSTAVEIS = [
     ("Rota (modo HDG)", "GANHO_INTERCEPTO", "Ganho da interceptação", 0.5, 0, 20, None),
     ("Rota (modo HDG)", "MAX_INTERCEPTO", "Interceptação máxima (°)", 5, 0, 90, None),
     ("Rota (modo HDG)", "ZONA_MORTA_HDG", "Só gira o HDG acima de (°)", 0.5, 0, 20, None),
+    ("Rota (modo HDG)", "TOLERANCIA_JOGADOR", "Conta como ajuste seu acima de (°)", 1, 1, 30, None),
+    ("Rota (modo HDG)", "RETOMAR_APOS_S", "Volta ao automático após (s, 0 = nunca)", 10, 0, 3600, None),
     ("Rota (modo HDG)", "TEMPO_ANTES_WP", "Reduz a taxa a X s do waypoint", 10, 0, 900, "t_wp"),
     ("Rota (modo HDG)", "TAXA_PERTO_WP", "Taxa máxima perto do waypoint (x)", TAXAS, 1, 32, None),
     ("Chegada", "DISTANCIA_MENU_NM", "Abre o menu a X NM do destino", 1, 0, 500, "dist_destino"),
@@ -1124,6 +1182,12 @@ def abrir_janela(trabalho):
         status.set("Pedido enviado: despausar o simulador.")
     ttk.Button(botoes, text="Despausar simulador", command=despausar).grid(
         row=0, column=3, padx=(6, 0))
+
+    def hdg_auto():
+        PEDIDOS["hdg_auto"] = True
+        status.set("Pedido enviado: HDG volta ao automático.")
+    ttk.Button(botoes, text="HDG automático", command=hdg_auto).grid(
+        row=0, column=4, padx=(6, 0))
     linha += 1
     ttk.Label(quadro, textvariable=status, wraplength=480, foreground="#555").grid(
         row=linha, column=0, columnspan=3, sticky="w")
@@ -1198,6 +1262,10 @@ def main():
         "momento_taxa": 0.0,
         "preparando_curva": False,
         "perto_wp": False,
+        "base_pendente": False,
+        "suspeitas": 0,
+        "manual_desde": 0.0,
+        "hdg_manual": None,
         "limite": None,
         "deriva": None,
         # chegada
@@ -1247,6 +1315,14 @@ def main():
         registrar(f"COMANDO {'SIM_RATE_INCR' if subir else 'SIM_RATE_DECR'}: {motivo}", cor)
         return True
 
+    def voltar_hdg_auto(motivo):
+        e["modo"] = "auto"
+        e["ultimo_enviado"] = None
+        e["alvo_tentado"] = None
+        e["base_pendente"] = False
+        e["suspeitas"] = 0
+        registrar(f"HDG automático de novo ({motivo}).", VERDE)
+
     def ir_para_1x(taxa_atual, motivo):
         """Desce direto para 1x (vários comandos seguidos) e para de acelerar."""
         taxa = taxa_atual or 1
@@ -1275,6 +1351,8 @@ def main():
                         alternar_pausa()
                     elif tecla.lower() == "d":
                         PEDIDOS["despausar"] = True
+                    elif tecla.lower() == "h":
+                        PEDIDOS["hdg_auto"] = True
                     elif (tecla == "\x1b" and ESC_DESCE_PARA_1X
                           and time.time() > ESC_PROPRIO_ATE["t"]):
                         e["pedido_esc"] = True
@@ -1298,6 +1376,10 @@ def main():
             e["ciclo"] = time.time() - inicio_leitura
             leituras += 1
             ULTIMO["d"] = d
+            if _unidade["graus"] and not e.get("unidade_avisada"):
+                e["unidade_avisada"] = True
+                registrar(f"Ângulos chegando em GRAUS (valor {_unidade['detectado_em']:.1f}): "
+                          f"conversão ajustada.", AMARELO)
             agora = time.time()
 
             # ================= 0) Chegada a 30 NM =================
@@ -1329,14 +1411,33 @@ def main():
                 alvo = calcular_hdg_alvo(d, e)
                 assentou = agora - e["momento_envio"] > ESPERA_APOS_ENVIO
 
+                if PEDIDOS["hdg_auto"]:
+                    PEDIDOS["hdg_auto"] = False
+                    if e["modo"] != "auto":
+                        voltar_hdg_auto("pedido seu")
+
                 if e["modo"] == "auto":
-                    if (e["ultimo_enviado"] is not None and assentou
-                            and diferenca(hdg, e["ultimo_enviado"]) > TOLERANCIA):
-                        e["modo"] = "manual"
-                        e["crs_quando_pausou"] = crs
-                        e["preparando_curva"] = False
-                        registrar(f"Jogador ajustou HDG para {hdg:.0f}°. "
-                                  f"Sincronização pausada.", AMARELO)
+                    if assentou and e["base_pendente"]:
+                        # o knob já parou: o valor atual passa a ser a referência
+                        # (absorve cliques atrasados, que não são ajuste do jogador)
+                        e["ultimo_enviado"] = round(hdg) % 360
+                        e["base_pendente"] = False
+                        e["suspeitas"] = 0
+
+                    elif (e["ultimo_enviado"] is not None and assentou
+                            and diferenca(hdg, e["ultimo_enviado"]) >= TOLERANCIA_JOGADOR):
+                        e["suspeitas"] += 1
+                        if e["suspeitas"] >= CONFIRMACOES_JOGADOR:
+                            e["modo"] = "manual"
+                            e["crs_quando_pausou"] = crs
+                            e["manual_desde"] = agora
+                            e["hdg_manual"] = hdg
+                            e["preparando_curva"] = False
+                            e["suspeitas"] = 0
+                            volta = (f"volta sozinho após {RETOMAR_APOS_S:g}s sem mexer"
+                                     if RETOMAR_APOS_S else "aperte H para voltar")
+                            registrar(f"Você ajustou o HDG para {hdg:.0f}°. "
+                                      f"Sincronização pausada ({volta}).", AMARELO)
 
                     elif (assentou
                           and diferenca(hdg, alvo) > max(PRECISAO,
@@ -1363,6 +1464,8 @@ def main():
                             final, cliques = girar_ate(aq, hdg_inc, hdg_dec, alvo)
                             e["ultimo_enviado"] = round(final) if final is not None else alvo
                             e["momento_envio"] = time.time()
+                            e["base_pendente"] = True   # pega a referência quando o knob parar
+                            e["suspeitas"] = 0
                             if curva > CURVA_GRANDE:
                                 e["estavel_desde"] = None  # espera a curva terminar
                             ok = final is not None and diferenca(final, alvo) <= PRECISAO
@@ -1374,13 +1477,15 @@ def main():
                             agora = time.time()
 
                 elif e["modo"] == "manual":
+                    # se você continua mexendo, o relógio recomeça
+                    if diferenca(hdg, e["hdg_manual"]) >= 1:
+                        e["hdg_manual"] = hdg
+                        e["manual_desde"] = agora
                     if (RETOMAR_QUANDO_CRS_MUDAR
                             and diferenca(crs, e["crs_quando_pausou"]) > MUDANCA_DE_PERNA):
-                        e["modo"] = "auto"
-                        e["ultimo_enviado"] = None
-                        e["alvo_tentado"] = None
-                        registrar(f"Nova perna (CRS {crs:.0f}°). "
-                                  f"Sincronização retomada.", VERDE)
+                        voltar_hdg_auto(f"nova perna, CRS {crs:.0f}°")
+                    elif RETOMAR_APOS_S and agora - e["manual_desde"] >= RETOMAR_APOS_S:
+                        voltar_hdg_auto(f"{RETOMAR_APOS_S:g}s sem você mexer no HDG")
 
             # ================= 2) Aceleração =================
             taxa = d["taxa"]
