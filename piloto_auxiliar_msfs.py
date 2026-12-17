@@ -36,6 +36,7 @@ import time
 from collections import deque
 from datetime import datetime
 import json
+import re
 import threading
 
 from SimConnect import SimConnect, AircraftRequests, AircraftEvents
@@ -843,7 +844,7 @@ def desenhar(e, d, leituras):
     motivo = motivo_instavel(d)
     if e["pausado"]:
         L.append(f"   Situação    : {AMARELO}{NEGRITO}PAUSADO{RESET} "
-                 f"(segurando em {TAXA_PAUSA}x — aperte P para retomar)")
+                 f"(segurando em {TAXA_PAUSA}x — aperte P ou o botão ▶ ACELERAR)")
     elif motivo:
         L.append(f"   Situação    : {VERMELHO}INSTÁVEL{RESET} ({motivo})")
     elif esta_estavel(d):
@@ -904,7 +905,10 @@ def desenhar(e, d, leituras):
     if not eventos:
         L.append(f"   {CINZA}(nenhum ainda){RESET}")
 
-    print("\033[H\033[J" + "\n".join(L), flush=True)
+    texto_painel = "\n".join(L)
+    ULTIMO["painel"] = texto_painel        # a janela mostra o mesmo painel
+    ULTIMO["pausado"] = e.get("pausado", False)
+    print("\033[H\033[J" + texto_painel, flush=True)
 
 
 # ---------------- ESC direto na janela do simulador ----------------
@@ -972,7 +976,7 @@ USAR_JANELA = True              # False = só o painel no terminal
 ARQUIVO_AJUSTES = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                "ajustes_piloto.json")
 PARAR = threading.Event()       # avisa o laço principal para encerrar
-PEDIDOS = {"despausar": False, "hdg_auto": False}  # pedidos da janela para o laço principal
+PEDIDOS = {"despausar": False, "hdg_auto": False, "alternar_pausa": False}  # pedidos da janela para o laço principal
 ULTIMO = {"d": None}            # últimas leituras, para a janela mostrar
 
 TAXAS = (1, 2, 4, 8, 16, 32)
@@ -1079,8 +1083,64 @@ def abrir_janela(trabalho):
         raiz.attributes("-topmost", True)   # fica por cima do simulador
     except Exception:
         pass
+    # ---- coluna da esquerda: botão Play/Pause + painel (igual ao terminal) ----
+    esquerda = ttk.Frame(raiz, padding=(10, 10, 0, 10))
+    esquerda.grid(row=0, column=0, sticky="nsew")
+    raiz.columnconfigure(0, weight=1)
+    raiz.rowconfigure(0, weight=1)
+    esquerda.rowconfigure(1, weight=1)
+    esquerda.columnconfigure(0, weight=1)
+
+    def apertar_play():
+        PEDIDOS["alternar_pausa"] = True
+        botao_play.configure(text="...")
+
+    barra = ttk.Frame(esquerda)
+    barra.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+    barra.columnconfigure(0, weight=1)
+    barra.columnconfigure(1, weight=1)
+    botao_play = tk.Button(barra, text="...", font=("Segoe UI", 22, "bold"),
+                           fg="white", bg="#2e9e44", activeforeground="white",
+                           relief="raised", bd=4, cursor="hand2", command=apertar_play)
+    botao_play.grid(row=0, column=0, sticky="nsew", padx=(0, 8), ipady=6)
+
+    # distância até o destino, bem visível; vermelho a DISTANCIA_MENU_NM ou menos
+    dist_var = tk.StringVar(value="Destino: ---")
+    dist_rotulo = tk.Label(barra, textvariable=dist_var, font=("Segoe UI", 22, "bold"),
+                           fg="white", bg="#37474f", relief="ridge", bd=4, padx=12)
+    dist_rotulo.grid(row=0, column=1, sticky="nsew", ipady=6)
+
+    painel = tk.Text(esquerda, width=110, height=46, font=("Consolas", 9),
+                     bg="#1e1e1e", fg="#d4d4d4", wrap="none", bd=0,
+                     padx=8, pady=6, state="disabled")
+    painel.grid(row=1, column=0, sticky="nsew")
+    for cor_tag, cor_hex in (("92", "#4ec96b"), ("93", "#e5c07b"),
+                             ("91", "#ef5350"), ("90", "#8a8a8a")):
+        painel.tag_configure(cor_tag, foreground=cor_hex)
+    painel.tag_configure("1", font=("Consolas", 9, "bold"))
+    painel_visto = {"txt": None, "pausado": None}
+
+    def mostrar_painel(txt):
+        """Escreve o painel na caixa, convertendo as cores do terminal (ANSI)."""
+        painel.configure(state="normal")
+        painel.delete("1.0", "end")
+        ativas = []
+        for parte in re.split(r"(\x1b\[[0-9;]*m)", txt):
+            m = re.fullmatch(r"\x1b\[([0-9;]*)m", parte)
+            if m:
+                codigo = m.group(1) or "0"
+                if codigo == "0":
+                    ativas = []
+                else:
+                    ativas = [t for t in ativas if t == "1" or codigo == "1"] + [codigo]
+                continue
+            if parte:
+                painel.insert("end", parte, tuple(ativas))
+        painel.configure(state="disabled")
+
+    # ---- coluna da direita: ajustes ----
     quadro = ttk.Frame(raiz, padding=10)
-    quadro.grid(sticky="nsew")
+    quadro.grid(row=0, column=1, sticky="nw")
 
     campos, medidas, por_codigo = {}, {}, {"ativo": False}
     status = tk.StringVar(value="Mudanças valem na hora. Salvar = usar também na próxima vez.")
@@ -1219,6 +1279,34 @@ def abrir_janela(trabalho):
             elif chave.startswith("pico_"):
                 cor = "red" if valor > limite else "green"
             rotulo_w.configure(text=texto_v, foreground=cor)
+        # distância até o destino
+        if d is not None and d.get("dist_destino") is not None:
+            dist = d["dist_destino"]
+            nome = d.get("destino_id") or "destino"
+            dist_var.set(f"{nome}: {dist:.1f} NM")
+            if dist <= DISTANCIA_MENU_NM:
+                dist_rotulo.configure(bg="#c62828")          # vermelho
+            elif dist <= DISTANCIA_MENU_NM * 1.5:
+                dist_rotulo.configure(bg="#b26a00")          # laranja: chegando perto
+            else:
+                dist_rotulo.configure(bg="#37474f")
+        elif d is not None:
+            dist_var.set("Destino: sem dados")
+            dist_rotulo.configure(bg="#37474f")
+
+        # painel e botão Play/Pause
+        txt = ULTIMO.get("painel")
+        if txt and txt != painel_visto["txt"]:
+            painel_visto["txt"] = txt
+            mostrar_painel(txt)
+        pausado = ULTIMO.get("pausado")
+        if pausado is not None and pausado != painel_visto["pausado"]:
+            painel_visto["pausado"] = pausado
+        if pausado:
+            botao_play.configure(text="▶   ACELERAR", bg="#2e9e44", activebackground="#25803a")
+        elif pausado is not None:
+            botao_play.configure(text="⏸   PAUSAR ACELERAÇÃO", bg="#d98c00",
+                                 activebackground="#b37300")
         if PARAR.is_set() and not trabalho.is_alive():
             raiz.destroy()
             return
@@ -1358,6 +1446,9 @@ def main():
                         e["pedido_esc"] = True
             if e["pedido_pausa"]:
                 e["pedido_pausa"] = False
+                alternar_pausa()
+            if PEDIDOS["alternar_pausa"]:          # botão Play/Pause da janela
+                PEDIDOS["alternar_pausa"] = False
                 alternar_pausa()
 
             if PEDIDOS["despausar"]:
@@ -1503,8 +1594,17 @@ def main():
             limite = min(TAXA_ALTA, TAXA_PERTO_WP) if perto else TAXA_ALTA
             e["limite"] = limite
             if e["pausado"]:
-                if taxa is not None and taxa > TAXA_PAUSA:
-                    mudar_taxa(False, f"pausa ({taxa:g}x)", AMARELO)
+                if (taxa is not None and taxa > TAXA_PAUSA
+                        and time.time() - e["momento_taxa"] >= ESPERA_APOS_TAXA):
+                    # desce direto até a taxa da pausa
+                    t, n = taxa, 0
+                    while t > TAXA_PAUSA:
+                        taxa_menos()
+                        t /= 2
+                        n += 1
+                        time.sleep(0.15)
+                    e["momento_taxa"] = time.time()
+                    registrar(f"COMANDO SIM_RATE_DECR x{n}: {taxa:g}x -> {t:g}x (pausa)", AMARELO)
             elif taxa is not None and not e["preparando_curva"]:
                 if motivo:
                     e["estavel_desde"] = None
