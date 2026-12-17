@@ -14,14 +14,19 @@ Script em Python que se conecta ao MSFS (2020/2024) pelo SimConnect e:
 - **Janela de ajustes** (Tkinter) para mudar os limites durante o voo, com os valores
   medidos ao vivo, botões *Salvar*, *Restaurar padrão*, *Testar ESC* e *Despausar*.
 
-- **Painel no tablet** (navegador, mesma rede Wi-Fi), com abas:
-  - **Voo**: botão Play/Pause, distância até o destino (vermelha a 30 NM), mapa com o
-    avião, rastro, próximo waypoint e destino, estabilidade, HDG/CRS e eventos
-  - **Plano de voo**: último plano do SimBrief (rota, fixos, combustível, pesos),
-    destacando o próximo fixo; a distância até o destino passa a ser pela rota
-  - **Clima**: vento, temperatura, pressão e visibilidade no avião (simulador) e
-    METAR/TAF de origem, destino e alternado (aviationweather.gov)
-  - **Avião**: velocidades, altitude, combustível, peso, COM1/NAV1, horas e tempo até o destino
+- **Flight Bag no tablet** (navegador, mesma rede Wi-Fi), no estilo do tablet do MSFS:
+  tela inicial com apps, barra de status e barra fixa com **Play/Pause** e a
+  **distância até o destino** (vermelha a 30 NM). Apps:
+  - **Mapa**: avião, rota do plano, rastro, próximo waypoint, destino e faixa de dados
+  - **Plano de voo**: último plano do SimBrief (navlog, combustível, pesos, progresso);
+    a distância até o destino passa a ser pela rota
+  - **Clima**: condições no avião (simulador) e METAR/TAF de origem, destino e alternado
+  - **Aeronave**: velocidades, altitude, combustível, peso, COM1/NAV1, horas
+  - **Checklists**: editáveis, com marcação por fase
+  - **Calculadoras**: descida (ponto de início e razão), combustível, pressão,
+    temperatura e componente de vento na pista
+  - **Notas**: bloco de notas com carimbo de hora e posição
+  - **Piloto auxiliar**: estabilidade, HDG, HDG automático, despausar e eventos
 
 Taxa máxima por avião: Cessna 172 = 16x, A400M = 8x, demais = 8x
 (`TAXA_MAXIMA_POR_AVIAO`).

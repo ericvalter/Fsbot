@@ -1671,6 +1671,7 @@ def estado_para_web(endereco):
             "vento": (f"{b['vento_dir']:.0f}° / {b['vento_vel']:.0f} kt"
                       if isinstance(b.get("vento_dir"), (int, float))
                       and isinstance(b.get("vento_vel"), (int, float)) else None),
+            "vento_dir": b.get("vento_dir"), "vento_vel": b.get("vento_vel"),
             "temp": b.get("temp"), "visib_km": (b["visib"] / 1000
                                                if isinstance(b.get("visib"), (int, float)) else None),
             "pressao": b.get("pressao"),
