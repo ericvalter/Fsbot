@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Piloto auxiliar</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  :root {
+    --fundo: #0f1419; --cartao: #1a2129; --borda: #2a3440; --texto: #e6edf3;
+    --fraco: #8b98a5; --verde: #2e9e44; --laranja: #d98c00; --vermelho: #c62828;
+    --azul: #3b82c4; --amarelo: #e5c07b; --magenta: #e040fb;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--fundo); color: var(--texto);
+    font-family: "Segoe UI", Roboto, system-ui, sans-serif; overflow: hidden; }
+  .app { display: flex; flex-direction: column; height: 100vh; gap: 10px; padding: 10px; }
+
+  /* ---- barra de cima (sempre visível) ---- */
+  .topo { display: grid; grid-template-columns: 1.4fr 1.2fr .8fr; gap: 10px; flex: none; }
+  .botao-grande { border: 0; border-radius: 14px; color: #fff; font-size: clamp(22px, 3.4vw, 38px);
+    font-weight: 800; padding: 16px 10px; cursor: pointer; letter-spacing: .5px;
+    box-shadow: 0 4px 0 rgba(0,0,0,.35); }
+  .botao-grande:active { transform: translateY(3px); box-shadow: 0 1px 0 rgba(0,0,0,.35); }
+  .play { background: var(--verde); } .pause { background: var(--laranja); } .aguardando { background: #455463; }
+  .caixa { border-radius: 14px; padding: 8px 14px; display: flex; flex-direction: column;
+    justify-content: center; background: #37474f; transition: background .4s; }
+  .caixa .rotulo { font-size: 13px; opacity: .85; text-transform: uppercase; letter-spacing: 1px; }
+  .caixa .valor { font-size: clamp(24px, 3.8vw, 44px); font-weight: 800; line-height: 1.1; }
+  .caixa .sub { font-size: 13px; opacity: .85; }
+  .dist-perto { background: var(--laranja); }
+  .dist-chegou { background: var(--vermelho); animation: pulsa 1.2s infinite; }
+  @keyframes pulsa { 50% { filter: brightness(1.25); } }
+  .taxa-caixa { background: var(--cartao); border: 1px solid var(--borda); }
+
+  /* ---- abas ---- */
+  .abas { display: flex; gap: 6px; flex: none; }
+  .aba { flex: 1; border: 1px solid var(--borda); background: var(--cartao); color: var(--fraco);
+    border-radius: 10px; padding: 12px 6px; font-size: 17px; font-weight: 700; cursor: pointer; }
+  .aba.ativa { background: var(--azul); color: #fff; border-color: var(--azul); }
+  .conteudo { flex: 1; min-height: 0; position: relative; }
+  .pagina { position: absolute; inset: 0; display: none; }
+  .pagina.ativa { display: block; }
+  .rolavel { overflow-y: auto; height: 100%; padding-right: 4px; }
+
+  /* ---- aba Voo ---- */
+  .voo { display: grid; height: 100%; gap: 10px; grid-template-columns: 1fr 330px;
+    grid-template-rows: 1fr auto; grid-template-areas: "mapa lado" "eventos lado"; }
+  .mapa { grid-area: mapa; border-radius: 14px; overflow: hidden; border: 1px solid var(--borda);
+    position: relative; min-height: 180px; }
+  #mapa { position: absolute; inset: 0; background: #0b1016; }
+  .seguir { position: absolute; z-index: 500; right: 10px; top: 10px; border: 0; border-radius: 10px;
+    padding: 10px 14px; font-weight: 700; font-size: 15px; background: var(--azul); color: #fff; }
+  .seguir.desligado { background: #455463; }
+  .lado { grid-area: lado; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
+  .eventos { grid-area: eventos; background: #11171d; border: 1px solid var(--borda); border-radius: 14px;
+    padding: 8px 12px; font-family: Consolas, "Roboto Mono", monospace; font-size: 13px;
+    max-height: 20vh; overflow-y: auto; }
+  .eventos div { padding: 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .eventos .hora { color: var(--fraco); margin-right: 8px; }
+  @media (orientation: portrait) {
+    .voo { grid-template-columns: 1fr; grid-template-rows: 42vh auto auto;
+      grid-template-areas: "mapa" "lado" "eventos"; overflow-y: auto; height: 100%; }
+  }
+
+  /* ---- comuns ---- */
+  .cartao { background: var(--cartao); border: 1px solid var(--borda); border-radius: 14px; padding: 12px 14px; }
+  .cartao h3 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--fraco); }
+  .grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+  .situacao { font-size: 22px; font-weight: 800; }
+  .ok { color: #4ec96b; } .meio { color: var(--amarelo); } .ruim { color: #ef5350; }
+  .linha { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; font-size: 16px; }
+  .linha span:first-child { color: var(--fraco); }
+  .linha span:last-child { text-align: right; }
+  .grande { font-size: 28px; font-weight: 800; }
+  .barra { height: 8px; border-radius: 4px; background: #2a3440; margin: 2px 0 8px; overflow: hidden; }
+  .barra > div { height: 100%; width: 0; border-radius: 4px; transition: width .3s, background .3s; }
+  .botoes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .botao { border: 0; border-radius: 10px; padding: 14px 10px; font-size: 16px; font-weight: 700;
+    color: #fff; background: #3a4a5a; cursor: pointer; }
+  .botao.azul { background: var(--azul); }
+  .botao:active { filter: brightness(1.3); }
+  .falta { font-size: 13px; color: var(--amarelo); margin-top: 4px; }
+  .mono { font-family: Consolas, "Roboto Mono", monospace; font-size: 14px; white-space: pre-wrap;
+    word-break: break-word; background: #11171d; border-radius: 8px; padding: 8px 10px; margin-top: 6px; }
+  .erro { color: #ef5350; margin: 6px 0; }
+  .dica { color: var(--fraco); font-size: 14px; }
+  input[type=text] { background: #11171d; color: var(--texto); border: 1px solid var(--borda);
+    border-radius: 10px; padding: 12px; font-size: 17px; width: 100%; }
+
+  /* ---- aba Plano ---- */
+  .resumo-rota { font-size: 26px; font-weight: 800; }
+  table.fixos { width: 100%; border-collapse: collapse; font-size: 16px; }
+  table.fixos th { text-align: left; color: var(--fraco); font-weight: 600; font-size: 13px;
+    text-transform: uppercase; padding: 6px; border-bottom: 1px solid var(--borda); position: sticky; top: 0; background: var(--cartao); }
+  table.fixos td { padding: 8px 6px; border-bottom: 1px solid #222b35; }
+  table.fixos tr.passado td { color: #5f6b77; }
+  table.fixos tr.proximo td { background: rgba(224, 64, 251, .18); color: #fff; font-weight: 700; }
+  table.fixos td.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+  /* ---- aba Clima ---- */
+  .cat { display: inline-block; padding: 2px 10px; border-radius: 8px; font-weight: 800; font-size: 14px; }
+  .VFR { background: #2e9e44; } .MVFR { background: #3b82c4; } .IFR { background: #c62828; } .LIFR { background: #a020a0; }
+
+  .desconectado { position: fixed; inset: 0; background: rgba(0,0,0,.75); display: none; z-index: 9999;
+    align-items: center; justify-content: center; text-align: center; font-size: 22px; padding: 30px; }
+  .desconectado.ativo { display: flex; }
+  .aviso { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #263238;
+    padding: 10px 18px; border-radius: 10px; font-size: 16px; opacity: 0; transition: opacity .3s; z-index: 9000; }
+  .aviso.ativo { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="topo">
+    <button id="play" class="botao-grande aguardando" onclick="comando('play_pause')">…</button>
+    <div id="distCaixa" class="caixa">
+      <div class="rotulo" id="destinoNome">Destino</div>
+      <div class="valor" id="distValor">--- NM</div>
+      <div class="sub" id="distSub">&nbsp;</div>
+    </div>
+    <div class="caixa taxa-caixa">
+      <div class="rotulo">Simulação</div>
+      <div class="valor" id="taxaValor">--</div>
+      <div class="sub" id="taxaSub">&nbsp;</div>
+    </div>
+  </div>
+
+  <div class="abas">
+    <button class="aba ativa" data-aba="voo">Voo</button>
+    <button class="aba" data-aba="plano">Plano de voo</button>
+    <button class="aba" data-aba="clima">Clima</button>
+    <button class="aba" data-aba="aviao">Avião</button>
+  </div>
+
+  <div class="conteudo">
+    <!-- ===== VOO ===== -->
+    <div class="pagina ativa" id="pg-voo">
+      <div class="voo">
+        <div class="mapa">
+          <div id="mapa"></div>
+          <button id="seguir" class="seguir" onclick="alternarSeguir()">Seguindo o avião</button>
+        </div>
+        <div class="lado">
+          <div class="cartao">
+            <h3>Estabilidade</h3>
+            <div id="situacao" class="situacao">---</div>
+            <div id="falta" class="falta"></div>
+            <div style="margin-top:10px">
+              <div class="linha"><span>Rotação bank</span><span id="vBank">---</span></div>
+              <div class="barra"><div id="bBank"></div></div>
+              <div class="linha"><span>Rotação pitch</span><span id="vPitch">---</span></div>
+              <div class="barra"><div id="bPitch"></div></div>
+              <div class="linha"><span>Variação VS</span><span id="vVs">---</span></div>
+              <div class="barra"><div id="bVs"></div></div>
+            </div>
+          </div>
+          <div class="cartao">
+            <h3>Rota</h3>
+            <div class="linha"><span>HDG / alvo</span><span id="hdg">---</span></div>
+            <div class="linha"><span>CRS</span><span id="crs">---</span></div>
+            <div class="linha"><span>Proa / trilha</span><span id="proa">---</span></div>
+            <div class="linha"><span>Próximo WP</span><span id="wp">---</span></div>
+            <div class="linha"><span>Modo HDG</span><span id="modoHdg">---</span></div>
+            <div class="linha"><span>Altitude / VS</span><span id="alt">---</span></div>
+          </div>
+          <div class="botoes">
+            <button class="botao" onclick="comando('hdg_auto')">HDG automático</button>
+            <button class="botao" onclick="comando('despausar')">Despausar simulador</button>
+          </div>
+          <div class="cartao dica" id="aviao">---</div>
+        </div>
+        <div class="eventos" id="eventos"></div>
+      </div>
+    </div>
+
+    <!-- ===== PLANO ===== -->
+    <div class="pagina" id="pg-plano">
+      <div class="rolavel">
+        <div class="cartao" style="margin-bottom:10px">
+          <h3>SimBrief</h3>
+          <div style="display:flex;gap:8px">
+            <input type="text" id="sbUsuario" placeholder="Seu usuário do SimBrief (Navigraph Alias)" autocomplete="off">
+            <button class="botao azul" style="white-space:nowrap" onclick="salvarSimbrief()">Carregar plano</button>
+          </div>
+          <div class="dica" style="margin-top:6px">Carrega o último plano gerado no SimBrief. O usuário fica salvo no PC.</div>
+          <div class="erro" id="planoErro"></div>
+        </div>
+        <div id="planoConteudo"></div>
+      </div>
+    </div>
+
+    <!-- ===== CLIMA ===== -->
+    <div class="pagina" id="pg-clima">
+      <div class="rolavel">
+        <div class="cartao" style="margin-bottom:10px">
+          <h3>No avião agora (simulador)</h3>
+          <div class="grade">
+            <div><div class="linha"><span>Vento</span><span class="grande" id="cVento">---</span></div></div>
+            <div><div class="linha"><span>Temperatura</span><span class="grande" id="cTemp">---</span></div></div>
+            <div><div class="linha"><span>Pressão (QNH)</span><span class="grande" id="cPressao">---</span></div></div>
+            <div><div class="linha"><span>Visibilidade</span><span class="grande" id="cVisib">---</span></div></div>
+            <div><div class="linha"><span>Precipitação</span><span class="grande" id="cPrecip">---</span></div></div>
+          </div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin:4px 2px 8px">
+          <div class="dica" id="climaInfo">METAR e TAF dos aeroportos do plano</div>
+          <button class="botao" onclick="carregarClima(true)">Atualizar</button>
+        </div>
+        <div class="erro" id="climaErro"></div>
+        <div class="grade" id="climaEstacoes"></div>
+      </div>
+    </div>
+
+    <!-- ===== AVIÃO ===== -->
+    <div class="pagina" id="pg-aviao">
+      <div class="rolavel">
+        <div class="grade">
+          <div class="cartao">
+            <h3>Velocidades e altitude</h3>
+            <div class="linha"><span>IAS</span><span class="grande" id="aIas">---</span></div>
+            <div class="linha"><span>TAS</span><span id="aTas">---</span></div>
+            <div class="linha"><span>GS</span><span id="aGs">---</span></div>
+            <div class="linha"><span>Altitude</span><span class="grande" id="aAlt">---</span></div>
+            <div class="linha"><span>VS</span><span id="aVs">---</span></div>
+          </div>
+          <div class="cartao">
+            <h3>Combustível e peso</h3>
+            <div class="linha"><span>Combustível</span><span class="grande" id="aComb">---</span></div>
+            <div class="linha"><span>Em libras / kg</span><span id="aCombPeso">---</span></div>
+            <div class="linha"><span>Peso total</span><span id="aPeso">---</span></div>
+            <div class="linha"><span>Planejado no pouso</span><span id="aCombPouso">---</span></div>
+          </div>
+          <div class="cartao">
+            <h3>Rádios</h3>
+            <div class="linha"><span>COM1</span><span class="grande" id="aCom1">---</span></div>
+            <div class="linha"><span>NAV1</span><span class="grande" id="aNav1">---</span></div>
+          </div>
+          <div class="cartao">
+            <h3>Tempo</h3>
+            <div class="linha"><span>Hora local (sim)</span><span class="grande" id="aHoraLocal">---</span></div>
+            <div class="linha"><span>Hora UTC (sim)</span><span id="aHoraZulu">---</span></div>
+            <div class="linha"><span>Até o destino</span><span class="grande" id="aEte">---</span></div>
+            <div class="linha"><span>Na velocidade atual da simulação</span><span id="aEteReal">---</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="desconectado" id="desconectado">Sem conexão com o script no PC.<br>Confira se ele está rodando e se o tablet está no mesmo Wi-Fi.</div>
+<div class="aviso" id="aviso"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+let mapa = null, aviaoMarca = null, rastro = null, linhaWp = null, wpMarca = null, destMarca = null, rotaLinha = null;
+let seguir = true, ultimoPonto = null, falhas = 0, ultimoEstado = null, planoAtual = null, abaAtual = "voo";
+
+const $ = id => document.getElementById(id);
+const num = v => v !== null && v !== undefined && !isNaN(v);
+const fmt = (v, casas = 0, suf = "") => num(v) ? Number(v).toFixed(casas) + suf : "---";
+const esc = t => String(t ?? "").replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+function duracao(seg) {
+  if (!num(seg) || seg < 0) return "---";
+  const h = Math.floor(seg / 3600), m = Math.round(seg % 3600 / 60);
+  return h ? `${h}h${String(m).padStart(2, "0")}` : `${m} min`;
+}
+
+/* ---------- abas ---------- */
+document.querySelectorAll(".aba").forEach(b => b.onclick = () => mostrarAba(b.dataset.aba));
+function mostrarAba(nome) {
+  abaAtual = nome;
+  document.querySelectorAll(".aba").forEach(b => b.classList.toggle("ativa", b.dataset.aba === nome));
+  document.querySelectorAll(".pagina").forEach(p => p.classList.toggle("ativa", p.id === "pg-" + nome));
+  if (nome === "voo" && mapa) setTimeout(() => mapa.invalidateSize(), 50);
+  if (nome === "plano" && !planoAtual) carregarPlano(false);
+  if (nome === "clima") carregarClima(false);
+}
+
+/* ---------- mapa ---------- */
+function iniciarMapa() {
+  if (typeof L === "undefined") {
+    $("mapa").innerHTML = '<div style="padding:20px;color:#8b98a5">Mapa indisponível (o tablet precisa de internet para baixar o mapa).</div>';
+    $("seguir").style.display = "none";
+    return;
+  }
+  mapa = L.map("mapa").setView([-15.8, -47.9], 6);
+  L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
+    { maxZoom: 18, attribution: "&copy; OpenStreetMap &copy; CARTO" }).addTo(mapa);
+  rotaLinha = L.polyline([], { color: "#e040fb", weight: 3, opacity: .55 }).addTo(mapa);
+  rastro = L.polyline([], { color: "#3b82c4", weight: 3, opacity: .85 }).addTo(mapa);
+  linhaWp = L.polyline([], { color: "#e040fb", weight: 3, dashArray: "8 6" }).addTo(mapa);
+  mapa.on("dragstart", () => { seguir = false; botaoSeguir(); });
+}
+function iconeAviao(proa) {
+  return L.divIcon({ className: "", iconSize: [34, 34], iconAnchor: [17, 17],
+    html: `<svg width="34" height="34" viewBox="0 0 34 34" style="transform:rotate(${proa}deg)">
+      <path d="M17 2 L20 14 L31 19 L31 22 L20 19 L19 27 L23 30 L23 32 L17 30 L11 32 L11 30 L15 27 L14 19 L3 22 L3 19 L14 14 Z"
+        fill="#ffd54f" stroke="#000" stroke-width="1.2"/></svg>` });
+}
+function alternarSeguir() { seguir = !seguir; botaoSeguir(); }
+function botaoSeguir() { $("seguir").textContent = seguir ? "Seguindo o avião" : "Seguir avião";
+  $("seguir").classList.toggle("desligado", !seguir); }
+function desenharRota() {
+  if (!mapa || !planoAtual) return;
+  const pts = planoAtual.fixos.filter(f => num(f.lat) && num(f.lon)).map(f => [f.lat, f.lon]);
+  if (num(planoAtual.origem_lat)) pts.unshift([planoAtual.origem_lat, planoAtual.origem_lon]);
+  rotaLinha.setLatLngs(pts);
+}
+
+/* ---------- comandos ---------- */
+function aviso(txt) { const a = $("aviso"); a.textContent = txt; a.classList.add("ativo");
+  clearTimeout(a._t); a._t = setTimeout(() => a.classList.remove("ativo"), 1800); }
+async function comando(acao) {
+  if (acao === "play_pause") $("play").textContent = "…";
+  try {
+    const r = await fetch("/api/comando", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ acao }) });
+    aviso((await r.json()).mensagem || "Enviado");
+  } catch (e) { aviso("Falha ao enviar o comando"); }
+}
+
+/* ---------- plano de voo ---------- */
+async function carregarPlano(recarregar) {
+  try {
+    const r = await fetch("/api/plano" + (recarregar ? "?recarregar=1" : ""), { cache: "no-store" });
+    mostrarPlano(await r.json());
+  } catch (e) { $("planoErro").textContent = "Falha ao falar com o PC."; }
+}
+async function salvarSimbrief() {
+  const usuario = $("sbUsuario").value.trim();
+  $("planoErro").textContent = "Carregando…";
+  try {
+    const r = await fetch("/api/simbrief", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ usuario }) });
+    mostrarPlano(await r.json());
+  } catch (e) { $("planoErro").textContent = "Falha ao falar com o PC."; }
+}
+function mostrarPlano(j) {
+  if (j.usuario && document.activeElement !== $("sbUsuario")) $("sbUsuario").value = j.usuario;
+  $("planoErro").textContent = j.erro || "";
+  planoAtual = j.plano;
+  desenharRota();
+  desenharTabelaPlano();
+  if (planoAtual) carregarClima(true);
+}
+function desenharTabelaPlano() {
+  const p = planoAtual;
+  if (!p) { $("planoConteudo").innerHTML = ""; return; }
+  const u = p.unidade;
+  const idx = ultimoEstado ? ultimoEstado.plano_indice : null;
+  const linhas = p.fixos.map((f, i) => {
+    const cls = idx === null ? "" : (i < idx ? "passado" : (i === idx ? "proximo" : ""));
+    return `<tr class="${cls}"><td>${esc(f.ident)}</td><td>${esc(f.via || "")}</td>
+      <td class="num">${fmt(f.alt, 0)}</td><td class="num">${fmt(f.rumo, 0, "°")}</td>
+      <td class="num">${fmt(f.perna_nm, 0)}</td><td class="num">${fmt(f.restante_nm, 0)}</td>
+      <td class="num">${duracao(f.tempo_total_s)}</td></tr>`;
+  }).join("");
+  $("planoConteudo").innerHTML = `
+    <div class="grade" style="margin-bottom:10px">
+      <div class="cartao">
+        <h3>Rota ${esc(p.voo)}</h3>
+        <div class="resumo-rota">${esc(p.origem)} → ${esc(p.destino)}</div>
+        <div class="dica">${esc(p.origem_nome)} → ${esc(p.destino_nome)}${p.alternado ? " · alternado " + esc(p.alternado) : ""}</div>
+        <div class="linha"><span>Aeronave</span><span>${esc(p.aeronave)}</span></div>
+        <div class="linha"><span>Nível inicial</span><span>${fmt(p.nivel / 100, 0, "")} (FL)</span></div>
+        <div class="linha"><span>Distância</span><span>${fmt(p.distancia_nm, 0, " NM")}</span></div>
+        <div class="linha"><span>Tempo de voo</span><span>${duracao(p.tempo_voo_s)}</span></div>
+      </div>
+      <div class="cartao">
+        <h3>Combustível e pesos (${u})</h3>
+        <div class="linha"><span>Rampa</span><span>${fmt(p.comb_rampa, 0)}</span></div>
+        <div class="linha"><span>Decolagem</span><span>${fmt(p.comb_decolagem, 0)}</span></div>
+        <div class="linha"><span>No pouso</span><span>${fmt(p.comb_pouso, 0)}</span></div>
+        <div class="linha"><span>Reserva</span><span>${fmt(p.comb_reserva, 0)}</span></div>
+        <div class="linha"><span>ZFW / TOW / LW</span><span>${fmt(p.zfw, 0)} / ${fmt(p.tow, 0)} / ${fmt(p.lw, 0)}</span></div>
+        <div class="linha"><span>Passageiros / carga</span><span>${fmt(p.pax, 0)} / ${fmt(p.carga, 0)}</span></div>
+      </div>
+    </div>
+    <div class="cartao" style="margin-bottom:10px"><h3>Rota</h3><div class="mono">${esc(p.rota)}</div></div>
+    <div class="cartao">
+      <h3>Fixos</h3>
+      <table class="fixos"><thead><tr><th>Fixo</th><th>Via</th><th style="text-align:right">Alt (ft)</th>
+        <th style="text-align:right">Rumo</th><th style="text-align:right">Perna NM</th>
+        <th style="text-align:right">Falta NM</th><th style="text-align:right">Tempo</th></tr></thead>
+        <tbody>${linhas}</tbody></table>
+    </div>`;
+}
+
+/* ---------- clima ---------- */
+let climaCarregando = false;
+async function carregarClima() {
+  if (climaCarregando) return;
+  climaCarregando = true;
+  try {
+    const r = await fetch("/api/clima", { cache: "no-store" });
+    const j = await r.json();
+    $("climaErro").textContent = j.erro || "";
+    $("climaInfo").textContent = j.atualizado ? "METAR e TAF · atualizado às " + j.atualizado : "METAR e TAF dos aeroportos do plano";
+    const papel = {};
+    if (planoAtual) { papel[planoAtual.origem] = "Origem"; papel[planoAtual.destino] = "Destino";
+      if (planoAtual.alternado) papel[planoAtual.alternado] = "Alternado"; }
+    $("climaEstacoes").innerHTML = (j.estacoes || []).map(s => `
+      <div class="cartao">
+        <h3>${papel[s.icao] || "Aeroporto"} · ${esc(s.icao)} ${s.categoria ? `<span class="cat ${esc(s.categoria)}">${esc(s.categoria)}</span>` : ""}</h3>
+        <div class="linha"><span>Vento</span><span>${esc(s.vento || "---")}</span></div>
+        <div class="linha"><span>Temperatura</span><span>${fmt(s.temp, 0, " °C")}</span></div>
+        <div class="linha"><span>QNH</span><span>${fmt(s.qnh, 0, " hPa")}</span></div>
+        <div class="linha"><span>Visibilidade</span><span>${esc(s.visib ?? "---")}</span></div>
+        <div class="mono">${esc(s.metar || "sem METAR")}</div>
+        ${s.taf ? `<div class="mono">${esc(s.taf)}</div>` : ""}
+      </div>`).join("");
+  } catch (e) { $("climaErro").textContent = "Falha ao falar com o PC."; }
+  climaCarregando = false;
+}
+
+/* ---------- estado ao vivo ---------- */
+function barra(id, valor, ok, ruim) {
+  const el = $(id);
+  if (!num(valor)) { el.style.width = "0"; return; }
+  el.style.width = Math.min(100, valor / ruim * 100) + "%";
+  el.style.background = valor < ok ? "#4ec96b" : (valor > ruim ? "#ef5350" : "#e5c07b");
+}
+function desenhar(s) {
+  ultimoEstado = s;
+  const play = $("play");
+  if (s.pausado) { play.textContent = "▶  ACELERAR"; play.className = "botao-grande play"; }
+  else { play.textContent = "⏸  PAUSAR"; play.className = "botao-grande pause"; }
+
+  const caixa = $("distCaixa");
+  $("destinoNome").textContent = s.destino ? "Destino " + s.destino : "Destino";
+  if (num(s.dist)) {
+    $("distValor").textContent = s.dist.toFixed(1) + " NM";
+    caixa.className = "caixa" + (s.dist <= s.dist_menu ? " dist-chegou" : (s.dist <= s.dist_menu * 1.5 ? " dist-perto" : ""));
+    $("distSub").textContent = (s.dist <= s.dist_menu ? "chegando · " : "") + "menu a " + s.dist_menu + " NM · fonte " + (s.fonte_dist || "?");
+  } else { $("distValor").textContent = "--- NM"; caixa.className = "caixa"; $("distSub").textContent = "sem dados do destino"; }
+
+  $("taxaValor").textContent = s.taxa ? s.taxa + "x" : "--";
+  $("taxaSub").textContent = "máx " + s.limite + "x" + (s.perto_wp ? " (waypoint)" : "");
+
+  // aba Voo
+  const sit = $("situacao");
+  sit.textContent = s.situacao;
+  sit.className = "situacao " + ({ estavel: "ok", instavel: "ruim", pausado: "meio" }[s.situacao_tipo] || "meio");
+  $("falta").innerHTML = (s.falta || []).map(f => "• " + esc(f)).join("<br>");
+  $("vBank").textContent = fmt(s.var_bank, 2) + " / pico " + fmt(s.pico_bank, 2) + " °/s";
+  $("vPitch").textContent = fmt(s.var_pitch, 2) + " / pico " + fmt(s.pico_pitch, 2) + " °/s";
+  $("vVs").textContent = fmt(s.var_vs, 0) + " / pico " + fmt(s.pico_vs, 0) + " fpm/s";
+  barra("bBank", s.pico_bank, s.lim.bank_ok, s.lim.bank_ruim);
+  barra("bPitch", s.pico_pitch, s.lim.pitch_ok, s.lim.pitch_ruim);
+  barra("bVs", s.pico_vs, s.lim.vs_ok, s.lim.vs_ruim);
+  $("hdg").textContent = fmt(s.hdg, 0, "°") + " / " + fmt(s.alvo, 0, "°");
+  $("crs").textContent = fmt(s.crs, 0, "°") + (s.fonte ? " (" + s.fonte + ")" : "");
+  $("proa").textContent = fmt(s.proa, 0, "°") + " / " + fmt(s.trilha, 0, "°");
+  $("wp").textContent = s.wp_id ? s.wp_id + " " + fmt(s.wp_dist, 1, " NM") + (num(s.wp_tempo) ? " (" + Math.round(s.wp_tempo) + "s)" : "") : "---";
+  $("modoHdg").textContent = s.modo_hdg;
+  $("alt").textContent = fmt(s.alt, 0, " ft") + " / " + fmt(s.vs, 0, " fpm");
+  $("aviao").textContent = (s.aviao || "avião não identificado") + " · " + s.endereco;
+  $("eventos").innerHTML = (s.eventos || []).slice().reverse().map(ev =>
+    `<div><span class="hora">${esc(ev.hora)}</span><span class="${ev.cor}">${esc(ev.texto)}</span></div>`).join("");
+
+  // aba Clima (ao vivo)
+  const f = s.efb || {};
+  $("cVento").textContent = f.vento || "---";
+  $("cTemp").textContent = fmt(f.temp, 0, " °C");
+  $("cPressao").textContent = fmt(f.pressao, 0, " hPa");
+  $("cVisib").textContent = num(f.visib_km) ? (f.visib_km >= 10 ? "10+ km" : f.visib_km.toFixed(1) + " km") : "---";
+  $("cPrecip").textContent = f.precip || "---";
+
+  // aba Avião
+  $("aIas").textContent = fmt(f.ias, 0, " kt");
+  $("aTas").textContent = fmt(f.tas, 0, " kt");
+  $("aGs").textContent = fmt(s.gs, 0, " kt");
+  $("aAlt").textContent = fmt(f.alt_ind ?? s.alt, 0, " ft");
+  $("aVs").textContent = fmt(s.vs, 0, " fpm");
+  $("aComb").textContent = fmt(f.comb_gal, 1, " gal");
+  $("aCombPeso").textContent = fmt(f.comb_lb, 0, " lb") + " / " + fmt(num(f.comb_lb) ? f.comb_lb * 0.4536 : null, 0, " kg");
+  $("aPeso").textContent = fmt(f.peso_lb, 0, " lb") + " / " + fmt(num(f.peso_lb) ? f.peso_lb * 0.4536 : null, 0, " kg");
+  $("aCombPouso").textContent = planoAtual ? fmt(planoAtual.comb_pouso, 0, " " + planoAtual.unidade) : "---";
+  $("aCom1").textContent = fmt(f.com1, 3);
+  $("aNav1").textContent = fmt(f.nav1, 2);
+  $("aHoraLocal").textContent = f.hora_local || "---";
+  $("aHoraZulu").textContent = f.hora_zulu ? f.hora_zulu + "Z" : "---";
+  const eteVoo = num(s.dist) && num(s.gs) && s.gs > 30 ? s.dist / s.gs * 3600 : null;
+  $("aEte").textContent = duracao(eteVoo);
+  $("aEteReal").textContent = num(eteVoo) && s.taxa ? duracao(eteVoo / s.taxa) + " reais em " + s.taxa + "x" : "---";
+
+  // plano: destaca o próximo fixo
+  if (abaAtual === "plano" && planoAtual && s.plano_indice !== desenhar._idx) { desenhar._idx = s.plano_indice; desenharTabelaPlano(); }
+
+  // mapa
+  if (mapa && num(s.lat) && num(s.lon)) {
+    const p = [s.lat, s.lon];
+    if (!aviaoMarca) { aviaoMarca = L.marker(p, { icon: iconeAviao(s.proa || 0) }).addTo(mapa); mapa.setView(p, 10); }
+    else { aviaoMarca.setLatLng(p); aviaoMarca.setIcon(iconeAviao(s.proa || 0)); }
+    if (!ultimoPonto || mapa.distance(ultimoPonto, p) > 150) { rastro.addLatLng(p); ultimoPonto = p; }
+    if (num(s.wp_lat)) {
+      const w = [s.wp_lat, s.wp_lon];
+      linhaWp.setLatLngs([p, w]);
+      if (!wpMarca) wpMarca = L.circleMarker(w, { radius: 7, color: "#e040fb", fillOpacity: .8 }).addTo(mapa);
+      wpMarca.setLatLng(w).bindTooltip(s.wp_id || "WP");
+    }
+    if (num(s.dest_lat)) {
+      const dp = [s.dest_lat, s.dest_lon];
+      if (!destMarca) destMarca = L.circleMarker(dp, { radius: 9, color: "#ef5350", fillOpacity: .9 }).addTo(mapa);
+      destMarca.setLatLng(dp).bindTooltip(s.destino || "Destino");
+    }
+    if (seguir && abaAtual === "voo") mapa.panTo(p, { animate: true, duration: .4 });
+  }
+}
+
+async function atualizar() {
+  try {
+    const r = await fetch("/api/estado", { cache: "no-store" });
+    const s = await r.json();
+    falhas = 0; $("desconectado").classList.remove("ativo");
+    desenhar(s);
+  } catch (e) { if (++falhas >= 4) $("desconectado").classList.add("ativo"); }
+  setTimeout(atualizar, 500);
+}
+
+iniciarMapa();
+carregarPlano(false);
+atualizar();
+setInterval(() => { if (abaAtual === "clima") carregarClima(); }, 10 * 60 * 1000);
+</script>
+</body>
+</html>

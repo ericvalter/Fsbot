@@ -115,7 +115,8 @@ DESTINO_MANUAL = ""             # ex.: "SBGR" — nome mostrado no painel
 DESTINO_LAT = None
 DESTINO_LON = None
 # De onde vem a distância usada para abrir o menu:
-#   "auto"        = coordenadas se preenchidas, senão "ete"
+#   "auto"        = plano do SimBrief se carregado, senão coordenadas, senão "ete"
+#   "plano"       = pela rota do SimBrief (até o próximo fixo + pernas seguintes)
 #   "coordenadas" = linha reta da posição do avião até DESTINO_LAT/LON
 #   "ete"         = tempo até o destino (GPS) x velocidade sobre o solo
 #   "alvo"        = variável GPS_TARGET_DISTANCE
@@ -268,12 +269,14 @@ def escolher_distancia(d):
     if (DESTINO_LAT is not None and DESTINO_LON is not None
             and isinstance(d["lat"], (int, float)) and isinstance(d["lon"], (int, float))):
         d["dist_coord"] = distancia_nm(d["lat"], d["lon"], DESTINO_LAT, DESTINO_LON)
+    d["dist_plano"] = distancia_pelo_plano(d) if plano["dados"] else None
     fonte = FONTE_DISTANCIA
     if fonte == "auto":
-        fonte = "coordenadas" if d["dist_coord"] is not None else "ete"
+        fonte = ("plano" if d["dist_plano"] is not None else
+                 "coordenadas" if d["dist_coord"] is not None else "ete")
     d["fonte_dist"] = fonte
-    d["dist_destino"] = {"coordenadas": d["dist_coord"], "ete": d["dist_ete"],
-                         "alvo": d["dist_alvo"]}.get(fonte)
+    d["dist_destino"] = {"plano": d["dist_plano"], "coordenadas": d["dist_coord"],
+                         "ete": d["dist_ete"], "alvo": d["dist_alvo"]}.get(fonte)
     return d
 
 
@@ -365,6 +368,8 @@ def ler_tudo(aq, forcar_lento=False):
     Leituras lentas (HDG, CRS, GPS, destino): algumas por ciclo, em rodízio.
     """
     atualizar_lentas(aq, todas=forcar_lento or not lento["brutos"])
+    if USAR_WEB:
+        atualizar_efb(aq)
 
     bank_bruto = ler(aq, "PLANE_BANK_DEGREES")
     pitch_bruto = ler(aq, "PLANE_PITCH_DEGREES")
@@ -757,6 +762,8 @@ def desenhar(e, d, leituras):
     L = []
     L.append(f"{NEGRITO}=== Piloto auxiliar: HDG = CRS + aceleração ==={RESET}")
     atalho = f" ou {ATALHO_GLOBAL.upper()} no simulador" if e["atalho_ativo"] else ""
+    if ULTIMO.get("endereco_web"):
+        L.append(f" {VERDE}Tablet: {ULTIMO['endereco_web']}{RESET}")
     L.append(f" {CINZA}P = pausar/retomar aceleração{atalho}   |   D = despausar o simulador"
              f"   |   H = HDG automático"
              f"   |   Ctrl+C = sair{RESET}")
@@ -1078,11 +1085,14 @@ def carregar_ajustes():
         if nome in PADROES and nome not in NAO_SALVAR:
             definir(nome, valor)
             aplicados += 1
+    if dados.get("simbrief_usuario"):
+        globals()["SIMBRIEF_USUARIO"] = dados["simbrief_usuario"]
     return aplicados
 
 
 def salvar_ajustes():
     dados = {n: obter(n) for n in PADROES if n not in NAO_SALVAR}
+    dados["simbrief_usuario"] = globals().get("SIMBRIEF_USUARIO", "")
     with open(ARQUIVO_AJUSTES, "w", encoding="utf-8") as f:
         json.dump(dados, f, indent=2, ensure_ascii=False)
 
@@ -1354,6 +1364,428 @@ def abrir_janela(trabalho):
     raiz.mainloop()
 
 
+# ---------------- Tablet (página web na rede local) ----------------
+USAR_WEB = True                 # abre o painel do tablet em http://IP-do-PC:PORTA_WEB
+PORTA_WEB = 8765
+SIMBRIEF_USUARIO = ""           # seu usuário (Navigraph Alias) do SimBrief; também dá
+                                # para digitar no próprio tablet, na aba Plano
+ARQUIVO_PAGINA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "painel_tablet.html")
+
+# Informações do "tablet" lidas do simulador (em rodízio, 2 por ciclo)
+LEITURAS_EFB = [
+    ("vento_vel", "AMBIENT_WIND_VELOCITY"),        # nós
+    ("vento_dir", "AMBIENT_WIND_DIRECTION"),       # graus
+    ("temp", "AMBIENT_TEMPERATURE"),               # °C
+    ("visib", "AMBIENT_VISIBILITY"),               # metros
+    ("pressao", "SEA_LEVEL_PRESSURE"),             # hPa
+    ("precip", "AMBIENT_PRECIP_STATE"),            # 2 nada, 4 chuva, 8 neve
+    ("comb_gal", "FUEL_TOTAL_QUANTITY"),           # galões
+    ("comb_lb", "FUEL_TOTAL_QUANTITY_WEIGHT"),     # libras
+    ("peso_lb", "TOTAL_WEIGHT"),                   # libras
+    ("ias", "AIRSPEED_INDICATED"),                 # nós
+    ("tas", "AIRSPEED_TRUE"),                      # nós
+    ("alt_ind", "INDICATED_ALTITUDE"),             # pés
+    ("hora_local", "LOCAL_TIME"),                  # s desde meia-noite
+    ("hora_zulu", "ZULU_TIME"),
+]
+EFB_POR_CICLO = 2
+efb = {"brutos": {}, "posicao": 0, "com1": None, "nav1": None, "ciclos": 0}
+
+
+def atualizar_efb(aq):
+    for _ in range(EFB_POR_CICLO):
+        chave, nome = LEITURAS_EFB[efb["posicao"]]
+        efb["brutos"][chave] = ler(aq, nome)
+        efb["posicao"] = (efb["posicao"] + 1) % len(LEITURAS_EFB)
+    efb["ciclos"] += 1
+    if efb["ciclos"] % 20 == 1:            # frequências mudam pouco
+        efb["com1"] = ler_indexada(aq, "COM_ACTIVE_FREQUENCY", 1)
+        efb["nav1"] = ler_indexada(aq, "NAV_ACTIVE_FREQUENCY", 1)
+
+
+def frequencia_mhz(v):
+    if not isinstance(v, (int, float)) or v <= 0:
+        return None
+    if v > 1e5:                 # veio em Hz
+        return v / 1e6
+    if v > 1000:                # veio em kHz
+        return v / 1000
+    return v
+
+
+def hora_txt(seg):
+    if not isinstance(seg, (int, float)):
+        return None
+    seg = int(seg) % 86400
+    return f"{seg // 3600:02d}:{seg % 3600 // 60:02d}"
+
+
+def posicao_graus(lat, lon):
+    """Latitude/longitude em graus (a biblioteca pode entregar em radianos)."""
+    if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
+        return None, None
+    if abs(lat) <= math.pi / 2 and abs(lon) <= math.pi and not angulos_em_graus():
+        # valores pequenos demais para graus fora do golfo da Guiné: radianos
+        if abs(math.degrees(lat)) > 1.6 or abs(math.degrees(lon)) > 3.2:
+            return math.degrees(lat), math.degrees(lon)
+    return lat, lon
+
+
+def ponto_a_frente(lat, lon, rumo_graus, dist_nm):
+    """Ponto a dist_nm na direção rumo_graus (círculo máximo)."""
+    R = 3440.065
+    d = dist_nm / R
+    b = math.radians(rumo_graus)
+    p1, l1 = math.radians(lat), math.radians(lon)
+    p2 = math.asin(math.sin(p1) * math.cos(d) + math.cos(p1) * math.sin(d) * math.cos(b))
+    l2 = l1 + math.atan2(math.sin(b) * math.sin(d) * math.cos(p1),
+                         math.cos(d) - math.sin(p1) * math.sin(p2))
+    return math.degrees(p2), (math.degrees(l2) + 540) % 360 - 180
+
+
+# ---- Plano de voo (SimBrief) ----
+plano = {"dados": None, "erro": None, "momento": 0.0, "indice": 0}
+
+
+def baixar_url(url, tempo=12):
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": "PilotoAuxiliarMSFS/1.0"})
+    with urllib.request.urlopen(req, timeout=tempo) as r:
+        return r.read()
+
+
+def carregar_plano_simbrief(usuario):
+    """Baixa o último plano (OFP) do SimBrief do usuário e resume o que o tablet usa."""
+    import urllib.parse
+    import xml.etree.ElementTree as ET
+    url = ("https://www.simbrief.com/api/xml.fetcher.php?username="
+           + urllib.parse.quote(usuario.strip()))
+    raiz = ET.fromstring(baixar_url(url))
+
+    def t(caminho, padrao=None):
+        el = raiz.find(caminho)
+        return el.text.strip() if el is not None and el.text else padrao
+
+    def n(caminho):
+        try:
+            return float(t(caminho))
+        except (TypeError, ValueError):
+            return None
+
+    if raiz.find("origin") is None:
+        raise ValueError(t("fetch/status", "SimBrief não devolveu um plano"))
+    fixos = []
+    for f in raiz.findall("navlog/fix"):
+        def g(tag):
+            el = f.find(tag)
+            return el.text.strip() if el is not None and el.text else None
+
+        def gn(tag):
+            try:
+                return float(g(tag))
+            except (TypeError, ValueError):
+                return None
+        fixos.append({"ident": g("ident"), "nome": g("name"), "tipo": g("type"),
+                      "lat": gn("pos_lat"), "lon": gn("pos_long"),
+                      "alt": gn("altitude_feet"), "rumo": gn("track_mag"),
+                      "perna_nm": gn("distance"), "tempo_total_s": gn("time_total"),
+                      "via": g("via_airway")})
+    # distância restante (pela rota) a partir de cada fixo até o destino
+    restante = 0.0
+    for f in reversed(fixos):
+        f["restante_nm"] = restante
+        restante += f["perna_nm"] or 0.0
+    unidade = (t("params/units", "kgs") or "kgs").lower()
+    return {
+        "origem": t("origin/icao_code"), "origem_nome": t("origin/name"),
+        "origem_lat": n("origin/pos_lat"), "origem_lon": n("origin/pos_long"),
+        "destino": t("destination/icao_code"), "destino_nome": t("destination/name"),
+        "destino_lat": n("destination/pos_lat"), "destino_lon": n("destination/pos_long"),
+        "alternado": t("alternate/icao_code"),
+        "rota": t("general/route"), "nivel": t("general/initial_altitude"),
+        "voo": (t("general/icao_airline") or "") + (t("general/flight_number") or ""),
+        "aeronave": t("aircraft/name") or t("aircraft/icaocode"),
+        "distancia_nm": n("general/route_distance") or n("general/air_distance"),
+        "tempo_voo_s": n("times/est_time_enroute"),
+        "unidade": "kg" if "kg" in unidade else "lb",
+        "comb_rampa": n("fuel/plan_ramp"), "comb_decolagem": n("fuel/plan_takeoff"),
+        "comb_pouso": n("fuel/plan_landing"), "comb_reserva": n("fuel/reserve"),
+        "zfw": n("weights/est_zfw"), "tow": n("weights/est_tow"), "lw": n("weights/est_ldw"),
+        "pax": n("weights/pax_count"), "carga": n("weights/cargo"),
+        "metar_origem": t("weather/orig_metar"), "metar_destino": t("weather/dest_metar"),
+        "fixos": fixos,
+    }
+
+
+def obter_plano(forcar=False):
+    usuario = SIMBRIEF_USUARIO
+    if not usuario:
+        plano.update(dados=None, erro="Informe seu usuário do SimBrief.")
+        return plano
+    if forcar or (plano["dados"] is None and time.time() - plano["momento"] > 60):
+        plano["momento"] = time.time()
+        try:
+            plano["dados"] = carregar_plano_simbrief(usuario)
+            plano["erro"] = None
+            plano["indice"] = 0
+        except Exception as ex:
+            plano["erro"] = f"Não consegui baixar o plano do SimBrief: {ex}"
+    return plano
+
+
+def indice_proximo_fixo(prox_id):
+    """Acha no plano o fixo que o GPS indica como próximo (procurando para a frente)."""
+    dados = plano["dados"]
+    if not dados or not prox_id:
+        return None
+    fixos = dados["fixos"]
+    for i in range(plano["indice"], len(fixos)):
+        if (fixos[i]["ident"] or "").upper() == prox_id.upper():
+            plano["indice"] = i
+            return i
+    for i, f in enumerate(fixos):          # rota reiniciada / direto para
+        if (f["ident"] or "").upper() == prox_id.upper():
+            plano["indice"] = i
+            return i
+    return None
+
+
+def distancia_pelo_plano(d):
+    """Distância restante pela rota: até o próximo fixo + pernas seguintes."""
+    i = indice_proximo_fixo(d.get("prox_id"))
+    if i is None or d.get("prox_dist") is None:
+        return None
+    return d["prox_dist"] + plano["dados"]["fixos"][i]["restante_nm"]
+
+
+# ---- Clima (METAR / TAF do aviationweather.gov) ----
+clima_cache = {"ids": None, "momento": 0.0, "dados": None, "erro": None}
+
+
+def obter_clima(ids):
+    ids = [i for i in dict.fromkeys(i.upper() for i in ids if i) if len(i) == 4]
+    if not ids:
+        return {"erro": "Sem aeroportos para consultar (carregue o plano ou defina o destino).",
+                "estacoes": []}
+    chave = ",".join(ids)
+    if clima_cache["ids"] == chave and time.time() - clima_cache["momento"] < 600:
+        return clima_cache["dados"]
+    estacoes = {i: {"icao": i, "metar": None, "taf": None, "categoria": None,
+                    "vento": None, "temp": None, "qnh": None, "visib": None} for i in ids}
+    erro = None
+    try:
+        metars = json.loads(baixar_url(
+            f"https://aviationweather.gov/api/data/metar?ids={chave}&format=json") or b"[]")
+        for m in metars:
+            est = estacoes.get((m.get("icaoId") or "").upper())
+            if not est:
+                continue
+            est["metar"] = m.get("rawOb")
+            est["categoria"] = m.get("fltCat")
+            if m.get("wdir") is not None and m.get("wspd") is not None:
+                rajada = f"G{m['wgst']}" if m.get("wgst") else ""
+                est["vento"] = f"{m['wdir']}° {m['wspd']}{rajada} kt"
+            est["temp"] = m.get("temp")
+            est["qnh"] = m.get("altim")
+            est["visib"] = m.get("visib")
+        tafs = json.loads(baixar_url(
+            f"https://aviationweather.gov/api/data/taf?ids={chave}&format=json") or b"[]")
+        for tf in tafs:
+            est = estacoes.get((tf.get("icaoId") or "").upper())
+            if est:
+                est["taf"] = tf.get("rawTAF")
+    except Exception as ex:
+        erro = f"Não consegui baixar METAR/TAF: {ex}"
+    dados = {"erro": erro, "estacoes": list(estacoes.values()),
+             "atualizado": datetime.now().strftime("%H:%M")}
+    clima_cache.update(ids=chave, momento=time.time(), dados=dados)
+    return dados
+
+
+# ---- Estado enviado ao tablet ----
+_ANSI = re.compile(r"\x1b\[([0-9;]*)m")
+
+
+def eventos_para_web(n=15):
+    saida = []
+    for ev in list(eventos)[-n:]:
+        cor = "ok" if "\x1b[92m" in ev else "ruim" if "\x1b[91m" in ev else \
+              "meio" if "\x1b[93m" in ev else ""
+        limpo = _ANSI.sub("", ev).strip()
+        hora, _, txt = limpo.partition("  ")
+        saida.append({"hora": hora, "texto": txt.strip(), "cor": cor})
+    return saida
+
+
+def estado_para_web(endereco):
+    d = ULTIMO.get("d") or {}
+    e = ULTIMO.get("e") or {}
+    pausado = bool(e.get("pausado"))
+    motivo = motivo_instavel(d) if d else None
+    if not d:
+        situacao, tipo, falta = "aguardando o simulador", "meio", []
+    elif pausado:
+        situacao, tipo, falta = "PAUSADO", "pausado", []
+    elif motivo:
+        situacao, tipo, falta = f"INSTÁVEL ({motivo})", "instavel", []
+    elif esta_estavel(d):
+        situacao, tipo, falta = "ESTÁVEL", "estavel", []
+    else:
+        situacao, tipo, falta = "INTERMEDIÁRIA", "meio", o_que_falta(d)
+    lat, lon = posicao_graus(d.get("lat"), d.get("lon"))
+    wp_lat = wp_lon = None
+    if lat is not None and d.get("brg") is not None and d.get("prox_dist") is not None:
+        wp_lat, wp_lon = ponto_a_frente(lat, lon, d["brg"], d["prox_dist"])
+    det = d.get("alvo_det")
+    b = efb["brutos"]
+    dados_plano = plano["dados"]
+    dest_lat, dest_lon = DESTINO_LAT, DESTINO_LON
+    if dest_lat is None and dados_plano:
+        dest_lat, dest_lon = dados_plano.get("destino_lat"), dados_plano.get("destino_lon")
+    indice = indice_proximo_fixo(d.get("prox_id")) if dados_plano else None
+    return {
+        "endereco": endereco,
+        "aviao": e.get("aviao"),
+        "pausado": pausado,
+        "taxa": d.get("taxa"), "limite": e.get("limite") or TAXA_ALTA, "perto_wp": e.get("perto_wp"),
+        "situacao": situacao, "situacao_tipo": tipo, "falta": falta,
+        "var_bank": d.get("var_bank"), "pico_bank": d.get("pico_bank"),
+        "var_pitch": d.get("var_pitch"), "pico_pitch": d.get("pico_pitch"),
+        "var_vs": d.get("var_vs"), "pico_vs": d.get("pico_vs"),
+        "lim": {"bank_ok": VAR_BANK_OK, "bank_ruim": VAR_BANK_RUIM,
+                "pitch_ok": VAR_PITCH_OK, "pitch_ruim": VAR_PITCH_RUIM,
+                "vs_ok": VAR_VS_OK, "vs_ruim": VAR_VS_RUIM},
+        "dist": d.get("dist_destino"), "fonte_dist": d.get("fonte_dist"),
+        "dist_menu": DISTANCIA_MENU_NM,
+        "destino": d.get("destino_id") or (dados_plano or {}).get("destino"),
+        "hdg": d.get("hdg"), "alvo": det[3] if det else None, "crs": d.get("crs"),
+        "fonte": d.get("fonte"), "proa": d.get("proa"), "trilha": d.get("trilha"),
+        "wp_id": d.get("prox_id"), "wp_dist": d.get("prox_dist"),
+        "wp_tempo": tempo_ate_wp(d) if d else None,
+        "modo_hdg": "automático" if e.get("modo") == "auto" else "manual",
+        "alt": d.get("alt"), "vs": d.get("vs"), "gs": d.get("gs"),
+        "lat": lat, "lon": lon, "wp_lat": wp_lat, "wp_lon": wp_lon,
+        "dest_lat": dest_lat, "dest_lon": dest_lon,
+        "plano_indice": indice,
+        "efb": {
+            "vento": (f"{b['vento_dir']:.0f}° / {b['vento_vel']:.0f} kt"
+                      if isinstance(b.get("vento_dir"), (int, float))
+                      and isinstance(b.get("vento_vel"), (int, float)) else None),
+            "temp": b.get("temp"), "visib_km": (b["visib"] / 1000
+                                               if isinstance(b.get("visib"), (int, float)) else None),
+            "pressao": b.get("pressao"),
+            "precip": {2: "nenhuma", 4: "chuva", 8: "neve"}.get(int(b["precip"]))
+                      if isinstance(b.get("precip"), (int, float)) else None,
+            "comb_gal": b.get("comb_gal"), "comb_lb": b.get("comb_lb"),
+            "peso_lb": b.get("peso_lb"), "ias": b.get("ias"), "tas": b.get("tas"),
+            "alt_ind": b.get("alt_ind"),
+            "hora_local": hora_txt(b.get("hora_local")), "hora_zulu": hora_txt(b.get("hora_zulu")),
+            "com1": frequencia_mhz(efb["com1"]), "nav1": frequencia_mhz(efb["nav1"]),
+        },
+        "eventos": eventos_para_web(),
+    }
+
+
+def endereco_local():
+    import socket
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("10.255.255.255", 1))       # não envia nada; só escolhe a interface
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return "127.0.0.1"
+
+
+def iniciar_servidor_web():
+    """Sobe o servidor do tablet numa thread. Devolve o endereço ou None."""
+    from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+    from urllib.parse import urlparse, parse_qs
+    endereco = f"http://{endereco_local()}:{PORTA_WEB}"
+
+    class Tratador(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass                                    # não polui o terminal
+
+        def responder(self, codigo, corpo, tipo="application/json; charset=utf-8"):
+            if isinstance(corpo, (dict, list)):
+                corpo = json.dumps(corpo, ensure_ascii=False, default=str).encode("utf-8")
+            elif isinstance(corpo, str):
+                corpo = corpo.encode("utf-8")
+            self.send_response(codigo)
+            self.send_header("Content-Type", tipo)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(corpo)))
+            self.end_headers()
+            self.wfile.write(corpo)
+
+        def do_GET(self):
+            url = urlparse(self.path)
+            try:
+                if url.path in ("/", "/index.html"):
+                    with open(ARQUIVO_PAGINA, "rb") as f:
+                        self.responder(200, f.read(), "text/html; charset=utf-8")
+                elif url.path == "/api/estado":
+                    self.responder(200, estado_para_web(endereco))
+                elif url.path == "/api/plano":
+                    forcar = "recarregar" in parse_qs(url.query)
+                    pl = obter_plano(forcar)
+                    self.responder(200, {"usuario": SIMBRIEF_USUARIO, "erro": pl["erro"],
+                                         "plano": pl["dados"]})
+                elif url.path == "/api/clima":
+                    d = ULTIMO.get("d") or {}
+                    dp = plano["dados"] or {}
+                    ids = [dp.get("origem"), dp.get("destino"), dp.get("alternado"),
+                           d.get("destino_id")]
+                    self.responder(200, obter_clima(ids))
+                else:
+                    self.responder(404, {"erro": "não encontrado"})
+            except FileNotFoundError:
+                self.responder(500, "painel_tablet.html não encontrado ao lado do script.",
+                               "text/plain; charset=utf-8")
+            except Exception as ex:
+                self.responder(500, {"erro": str(ex)})
+
+        def do_POST(self):
+            global SIMBRIEF_USUARIO
+            try:
+                tamanho = int(self.headers.get("Content-Length") or 0)
+                corpo = json.loads(self.rfile.read(tamanho) or b"{}")
+            except Exception:
+                corpo = {}
+            if self.path == "/api/comando":
+                acao = corpo.get("acao")
+                mensagens = {"play_pause": ("alternar_pausa", "Play/Pause enviado"),
+                             "despausar": ("despausar", "Despausar enviado"),
+                             "hdg_auto": ("hdg_auto", "HDG automático enviado")}
+                if acao in mensagens:
+                    chave, msg = mensagens[acao]
+                    PEDIDOS[chave] = True
+                    self.responder(200, {"ok": True, "mensagem": msg})
+                else:
+                    self.responder(400, {"ok": False, "mensagem": "comando desconhecido"})
+            elif self.path == "/api/simbrief":
+                SIMBRIEF_USUARIO = (corpo.get("usuario") or "").strip()
+                try:
+                    salvar_ajustes()
+                except Exception:
+                    pass
+                pl = obter_plano(forcar=True)
+                self.responder(200, {"usuario": SIMBRIEF_USUARIO, "erro": pl["erro"],
+                                     "plano": pl["dados"]})
+            else:
+                self.responder(404, {"erro": "não encontrado"})
+
+    try:
+        servidor = ThreadingHTTPServer(("0.0.0.0", PORTA_WEB), Tratador)
+    except OSError as ex:
+        print(f"Tablet: não consegui abrir a porta {PORTA_WEB} ({ex}).")
+        return None
+    threading.Thread(target=servidor.serve_forever, daemon=True).start()
+    return endereco
+
+
 # ---------------- Programa principal ----------------
 def main():
     sm = SimConnect()
@@ -1400,6 +1832,14 @@ def main():
     leituras = 0
     e["aviao"] = texto(ler(aq, "TITLE")) or nome_aviao or None
     registrar("Script iniciado e conectado ao simulador.", VERDE)
+    ULTIMO["e"] = e
+    if USAR_WEB:
+        endereco = iniciar_servidor_web()
+        if endereco:
+            ULTIMO["endereco_web"] = endereco
+            registrar(f"Tablet: abra {endereco} no navegador (mesmo Wi-Fi).", VERDE)
+        if SIMBRIEF_USUARIO:
+            threading.Thread(target=obter_plano, args=(True,), daemon=True).start()
     registrar(f"Avião: {e['aviao'] or 'não identificado'} -> máximo {TAXA_ALTA}x.", VERDE)
 
     def pedir_pausa():

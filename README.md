@@ -14,6 +14,15 @@ Script em Python que se conecta ao MSFS (2020/2024) pelo SimConnect e:
 - **Janela de ajustes** (Tkinter) para mudar os limites durante o voo, com os valores
   medidos ao vivo, botões *Salvar*, *Restaurar padrão*, *Testar ESC* e *Despausar*.
 
+- **Painel no tablet** (navegador, mesma rede Wi-Fi), com abas:
+  - **Voo**: botão Play/Pause, distância até o destino (vermelha a 30 NM), mapa com o
+    avião, rastro, próximo waypoint e destino, estabilidade, HDG/CRS e eventos
+  - **Plano de voo**: último plano do SimBrief (rota, fixos, combustível, pesos),
+    destacando o próximo fixo; a distância até o destino passa a ser pela rota
+  - **Clima**: vento, temperatura, pressão e visibilidade no avião (simulador) e
+    METAR/TAF de origem, destino e alternado (aviationweather.gov)
+  - **Avião**: velocidades, altitude, combustível, peso, COM1/NAV1, horas e tempo até o destino
+
 Taxa máxima por avião: Cessna 172 = 16x, A400M = 8x, demais = 8x
 (`TAXA_MAXIMA_POR_AVIAO`).
 
@@ -30,6 +39,11 @@ Taxa máxima por avião: Cessna 172 = 16x, A400M = 8x, demais = 8x
 ```
 python piloto_auxiliar_msfs.py
 ```
+
+Ao iniciar, o terminal mostra o endereço do tablet (ex.: `http://192.168.0.10:8765`).
+Abra no navegador do tablet, na mesma rede Wi-Fi. Na primeira vez, o Windows pergunta
+se o Python pode usar a rede: permita em **redes privadas**. Para o plano de voo,
+digite seu usuário do SimBrief na aba *Plano de voo*.
 
 Teclas no terminal: **P** pausa/retoma a aceleração, **D** despausa o simulador,
 **Ctrl+C** sai.
