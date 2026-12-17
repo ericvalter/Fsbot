@@ -948,7 +948,16 @@ def desenhar(e, d, leituras):
     texto_painel = "\n".join(L)
     ULTIMO["painel"] = texto_painel        # a janela mostra o mesmo painel
     ULTIMO["pausado"] = e.get("pausado", False)
-    print("\033[H\033[J" + texto_painel, flush=True)
+    mostrar = (PAINEL_NO_TERMINAL if PAINEL_NO_TERMINAL != "auto"
+               else not JANELA_ABERTA["sim"])
+    if mostrar:
+        print("\033[H\033[J" + texto_painel, flush=True)
+    elif not JANELA_ABERTA.get("avisado"):
+        JANELA_ABERTA["avisado"] = True
+        print("Piloto auxiliar rodando. O painel está na janela de ajustes"
+              + (f" e no tablet ({ULTIMO['endereco_web']})" if ULTIMO.get("endereco_web") else "")
+              + ".\nTeclas aqui no terminal: P = pausar/retomar, D = despausar, "
+                "H = HDG automático, Ctrl+C = sair.", flush=True)
 
 
 # ---------------- ESC direto na janela do simulador ----------------
@@ -1013,6 +1022,8 @@ def apertar_esc_no_simulador():
 
 # ---------------- Janela de ajustes (Tkinter) ----------------
 USAR_JANELA = True              # False = só o painel no terminal
+PAINEL_NO_TERMINAL = "auto"     # "auto" = só quando a janela não está aberta; True/False força
+JANELA_ABERTA = {"sim": False}
 ARQUIVO_AJUSTES = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                "ajustes_piloto.json")
 PARAR = threading.Event()       # avisa o laço principal para encerrar
@@ -2153,12 +2164,21 @@ if __name__ == "__main__":
     if n:
         print(f"{n} ajuste(s) carregado(s) de {ARQUIVO_AJUSTES}")
     if USAR_JANELA and tk is not None:
+        JANELA_ABERTA["sim"] = True
         trabalho = threading.Thread(target=rodar_em_segundo_plano, daemon=True)
         trabalho.start()
         try:
             abrir_janela(trabalho)
         except KeyboardInterrupt:
             pass
+        except Exception as ex:
+            JANELA_ABERTA["sim"] = False      # janela falhou: painel volta ao terminal
+            print(f"Não consegui abrir a janela ({ex}). Usando o terminal.")
+            try:
+                while trabalho.is_alive():
+                    trabalho.join(0.5)
+            except KeyboardInterrupt:
+                pass
         PARAR.set()
         trabalho.join(timeout=3)
         print("\nEncerrado.")
