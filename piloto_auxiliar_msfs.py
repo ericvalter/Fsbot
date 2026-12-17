@@ -142,6 +142,9 @@ VAR_PITCH_OK = 1.0   # °/s média
 VAR_PITCH_RUIM = 3.0 # °/s pico
 BANK_LIMITE = 35     # graus: só como segurança (atitude anormal)
 JANELA_ESTAB = 1.5   # segundos (reais) observados para medir as variações
+MIN_DT_VOO = 0.5     # s de voo: compara leituras com pelo menos esse intervalo
+                     # (intervalo minúsculo inflava a variação sem oscilação real)
+PICO_CONFIRMADO = True  # pico = 2º maior valor da janela (ignora 1 leitura isolada)
 
 # Vertical: subir ou descer com VS constante é estável; VS MUDANDO rápido é instável.
 VAR_VS_OK = 100      # fpm/s MÉDIA: VS mudando mais devagar -> pode subir a taxa
@@ -207,6 +210,9 @@ def observar_unidade(*brutos):
         if isinstance(v, (int, float)) and abs(v) > 2 * math.pi + 0.1:
             _unidade["graus"] = True
             _unidade["detectado_em"] = v
+            # leituras antigas estavam na unidade errada: descarta
+            historico_estab.clear()
+            historico_proa.clear()
             return
 
 
@@ -504,6 +510,20 @@ def janela(historico, agora, segundos):
     return amostras
 
 
+def pico(valores):
+    """
+    Maior valor da janela. Com PICO_CONFIRMADO, usa o 2º maior: uma única
+    leitura fora da curva não derruba a taxa; oscilação de verdade aparece
+    em várias leituras seguidas.
+    """
+    if not valores:
+        return 0.0
+    ordenados = sorted(valores, reverse=True)
+    if PICO_CONFIRMADO and len(ordenados) >= 2:
+        return ordenados[1]
+    return ordenados[0]
+
+
 def medir_oscilacao(d):
     """
     Na janela de JANELA_ESTAB segundos, em graus por segundo de voo:
@@ -526,16 +546,18 @@ def medir_oscilacao(d):
         return
     # mudança entre leituras seguidas (média e máxima)
     mud_b, mud_p = [], []
-    for a0, a1 in zip(amostras, amostras[1:]):
+    ancora = amostras[0]
+    for a1 in amostras[1:]:
         dt = None
-        if a0[4] is not None and a1[4] is not None:
-            dt = a1[4] - a0[4]
+        if ancora[4] is not None and a1[4] is not None:
+            dt = a1[4] - ancora[4]
         if not dt or dt <= 0:
-            dt = (a1[0] - a0[0]) * (a0[5] + a1[5]) / 2
-        if dt <= 0:
-            continue
-        mud_b.append(abs(a1[1] - a0[1]) / dt)
-        mud_p.append(abs(a1[2] - a0[2]) / dt)
+            dt = (a1[0] - ancora[0]) * (ancora[5] + a1[5]) / 2
+        if dt < MIN_DT_VOO:
+            continue        # perto demais da anterior: espera juntar mais tempo
+        mud_b.append(abs(a1[1] - ancora[1]) / dt)
+        mud_p.append(abs(a1[2] - ancora[2]) / dt)
+        ancora = a1
     rot_b = [a[6] for a in amostras if a[6] is not None]
     rot_p = [a[7] for a in amostras if a[7] is not None]
 
@@ -544,8 +566,8 @@ def medir_oscilacao(d):
 
     d["var_bank"] = max(media(mud_b), media(rot_b))
     d["var_pitch"] = max(media(mud_p), media(rot_p))
-    d["pico_bank"] = max(mud_b + rot_b + [0.0])
-    d["pico_pitch"] = max(mud_p + rot_p + [0.0])
+    d["pico_bank"] = pico(mud_b + rot_b)
+    d["pico_pitch"] = pico(mud_p + rot_p)
     vs = [a[3] for a in amostras]
     d["vs_media"] = media(vs)
     d["osc_vs"] = max(vs) - min(vs)
@@ -557,7 +579,7 @@ def medir_oscilacao(d):
     pela_janela = d["osc_vs"] / dt if dt and dt > 0 else 0.0
     acel = [a[8] for a in amostras if a[8] is not None]
     d["var_vs"] = max(pela_janela, media(acel))       # média: decide subir a taxa
-    d["pico_vs"] = max([pela_janela] + acel)          # pico: decide descer
+    d["pico_vs"] = max(pela_janela, pico(acel))      # pico: decide descer
 
 
 # ---------------- Estabilidade ----------------
@@ -612,6 +634,17 @@ def motivo_instavel(d):
     if d["pico_vs"] is not None and d["pico_vs"] > VAR_VS_RUIM:
         return f"VS mudando {d['pico_vs']:.0f} fpm/s"
     return None
+
+
+def detalhe_instabilidade(d):
+    """Valores no momento da queda, para conferir se a oscilação era real."""
+    def f(v, casas=1):
+        return "---" if v is None else f"{v:.{casas}f}"
+    rb, rp = d.get("rot_bruto", (None, None))
+    return (f"bank {f(d.get('bank'))}° rot {f(d.get('rot_bank'), 2)}°/s "
+            f"(bruto {f(rb, 4)}) média {f(d.get('var_bank'), 2)} pico {f(d.get('pico_bank'), 2)} | "
+            f"pitch {f(d.get('pitch'))}° rot {f(d.get('rot_pitch'), 2)} pico {f(d.get('pico_pitch'), 2)} | "
+            f"VS pico {f(d.get('pico_vs'), 0)} | taxa {f(d.get('taxa'), 0)}x")
 
 
 def tempo_para_subir(taxa):
@@ -1619,6 +1652,7 @@ def main():
                         e["momento_taxa"] = time.time()
                         registrar(f"COMANDO SIM_RATE_DECR x{n}: {taxa:g}x -> {t:g}x "
                                   f"(instável: {motivo})", VERMELHO)
+                        registrar(f"   valores: {detalhe_instabilidade(d)}", CINZA)
                     elif (taxa < TAXA_SEGURA and not d["chao"]
                           and (d["ap"] or not EXIGIR_AP)):
                         mudar_taxa(True, f"subindo até {TAXA_SEGURA}x")
