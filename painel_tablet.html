@@ -5,372 +5,389 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#0d1117">
+<meta name="theme-color" content="#0b1016">
 <title>Flight Bag</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
   :root {
-    --fundo: #0d1117; --tela: #121821; --cartao: #1a222d; --cartao2: #212b38; --borda: #2b3745;
-    --texto: #e8eef5; --fraco: #8d9aa8; --azul: #4a8fe7; --verde: #2fa54a; --laranja: #e08e0b;
-    --vermelho: #d32f2f; --amarelo: #e9c46a; --magenta: #d65bf0; --ciano: #3fc1c9;
+    --fundo: #0b1016; --tela: #111820; --cartao: #18212b; --cartao2: #202b37; --linha: #263241; --borda: #2b3847;
+    --texto: #e7edf4; --fraco: #8b98a6; --acento: #2bb3a3; --acento2: #1f8c80; --verde: #2fa54a; --laranja: #e08e0b;
+    --vermelho: #d32f2f; --amarelo: #e9c46a; --rota: #ff5fd2; --f-partida: #4aa8ff; --f-rota: #2bb3a3;
+    --f-chegada: #f0a43a; --f-destino: #ef6461;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { margin: 0; height: 100%; background: #05080c; color: var(--texto); overflow: hidden;
+  html, body { margin: 0; height: 100%; background: #04070a; color: var(--texto); overflow: hidden;
     font-family: "Segoe UI", Roboto, "Helvetica Neue", system-ui, sans-serif; user-select: none; }
   .tablet { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--tela); }
 
-  /* ---------- barra de status ---------- */
-  .status { flex: none; height: 34px; display: flex; align-items: center; justify-content: space-between;
-    padding: 0 16px; font-size: 14px; color: #cfd8e3; background: #0a0f15; border-bottom: 1px solid #18212c; }
-  .status .meio { color: var(--fraco); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 0 12px; }
-  .status .dir { display: flex; gap: 14px; align-items: center; }
-  .ponto { width: 9px; height: 9px; border-radius: 50%; background: var(--vermelho); display: inline-block; margin-right: 6px; }
+  /* ---------- topo ---------- */
+  .topo { flex: none; height: 42px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 0 14px; background: #080c11; border-bottom: 1px solid #1a2430; font-size: 15px; }
+  .topo .esq { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .selo { background: var(--acento); color: #04110f; font-weight: 800; border-radius: 6px; padding: 2px 8px; font-size: 13px; white-space: nowrap; }
+  .topo .aviao { color: var(--fraco); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topo .dir { white-space: nowrap; display: flex; align-items: center; gap: 12px; }
+  .ponto { width: 9px; height: 9px; border-radius: 50%; background: var(--vermelho); display: inline-block; }
   .ponto.on { background: #3ddc6b; }
 
-  /* ---------- área das telas ---------- */
-  .telas { flex: 1; position: relative; min-height: 0; }
+  /* ---------- meio: trilho de apps + telas ---------- */
+  .meio { flex: 1; display: flex; min-height: 0; }
+  .trilho { flex: none; width: 66px; background: #0d131a; border-right: 1px solid #1a2430; display: flex; flex-direction: column;
+    align-items: center; gap: 6px; padding: 10px 0; overflow-y: auto; }
+  .trilho button { width: 50px; height: 50px; border: 0; border-radius: 12px; background: transparent; color: #aab6c3;
+    display: flex; align-items: center; justify-content: center; cursor: pointer; position: relative; }
+  .trilho button svg { width: 26px; height: 26px; }
+  .trilho button.ativo { background: var(--acento); color: #04110f; }
+  .trilho button:active { filter: brightness(1.3); }
+  .trilho .sep { width: 36px; height: 1px; background: #1f2a36; margin: 4px 0; }
+  .trilho .icao { font-size: 11px; font-weight: 800; color: var(--fraco); margin-top: -2px; }
+  .telas { flex: 1; position: relative; min-width: 0; }
   .tela { position: absolute; inset: 0; display: none; flex-direction: column; }
-  .tela.ativa { display: flex; animation: entra .18s ease-out; }
-  @keyframes entra { from { opacity: 0; transform: scale(.985); } to { opacity: 1; transform: none; } }
-  .cab { flex: none; height: 56px; display: flex; align-items: center; gap: 12px; padding: 0 16px;
-    background: var(--cartao); border-bottom: 1px solid var(--borda); }
-  .cab h1 { margin: 0; font-size: 21px; font-weight: 700; flex: 1; }
-  .voltar { border: 0; background: var(--cartao2); color: var(--texto); border-radius: 10px; padding: 9px 14px;
-    font-size: 16px; font-weight: 600; cursor: pointer; }
-  .corpo { flex: 1; overflow-y: auto; padding: 14px; min-height: 0; }
+  .tela.ativa { display: flex; }
+  .cab { flex: none; min-height: 54px; display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+    background: var(--cartao); border-bottom: 1px solid var(--borda); flex-wrap: wrap; }
+  .cab h1 { margin: 0 6px 0 2px; font-size: 21px; font-weight: 700; flex: 1; white-space: nowrap; }
+  .corpo { flex: 1; overflow-y: auto; padding: 12px; min-height: 0; }
 
-  /* ---------- tela inicial ---------- */
-  .inicio { background: radial-gradient(1200px 600px at 20% 0%, #1b2a40 0%, transparent 60%),
-    radial-gradient(900px 600px at 100% 100%, #1c2338 0%, transparent 55%), var(--tela); overflow-y: auto; }
-  .relogio { text-align: center; padding: 26px 0 6px; }
-  .relogio .h { font-size: clamp(54px, 8vw, 86px); font-weight: 300; letter-spacing: 2px; line-height: 1; }
-  .relogio .d { color: var(--fraco); font-size: 17px; margin-top: 6px; }
-  .resumo-voo { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; margin: 14px 16px 4px; }
-  .pilula { background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.08); border-radius: 20px;
-    padding: 7px 14px; font-size: 15px; }
-  .apps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 26px 10px; padding: 26px 6vw;
-    max-width: 980px; margin: 0 auto; width: 100%; }
-  .app { display: flex; flex-direction: column; align-items: center; gap: 9px; cursor: pointer; }
-  .app .icone { width: clamp(70px, 10vw, 96px); height: clamp(70px, 10vw, 96px); border-radius: 22px;
-    display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 16px rgba(0,0,0,.35); }
-  .app .icone svg { width: 52%; height: 52%; }
-  .app:active .icone { transform: scale(.94); }
-  .app span { font-size: 15px; color: #dbe3ec; text-align: center; }
-
-  /* ---------- barra de baixo (dock) ---------- */
-  .dock { flex: none; display: grid; grid-template-columns: 74px 1.25fr 1fr 110px; gap: 10px; padding: 10px;
-    background: #0a0f15; border-top: 1px solid #18212c; }
-  .dock button, .dock .caixa { border-radius: 14px; border: 0; }
-  .casa { background: var(--cartao2); color: var(--texto); cursor: pointer; display: flex; align-items: center; justify-content: center; }
-  .casa svg { width: 30px; height: 30px; }
-  .play { font-size: clamp(20px, 2.8vw, 30px); font-weight: 800; color: #fff; cursor: pointer; letter-spacing: .5px;
-    box-shadow: 0 3px 0 rgba(0,0,0,.4); padding: 12px 6px; }
+  /* ---------- dock (sempre visível) ---------- */
+  .dock { flex: none; display: grid; grid-template-columns: 1.35fr 1fr 96px; gap: 8px; padding: 8px;
+    background: #080c11; border-top: 1px solid #1a2430; }
+  .play { border: 0; border-radius: 12px; font-size: clamp(20px, 3.2vw, 30px); font-weight: 800; color: #fff; cursor: pointer;
+    letter-spacing: .5px; box-shadow: 0 3px 0 rgba(0,0,0,.45); padding: 12px 6px; }
   .play:active { transform: translateY(2px); box-shadow: none; }
   .play.acelerar { background: var(--verde); } .play.pausar { background: var(--laranja); } .play.aguarda { background: #3c4a5a; }
-  .caixa { padding: 6px 14px; display: flex; flex-direction: column; justify-content: center; background: #2d3a48; transition: background .4s; }
-  .caixa .r { font-size: 12px; opacity: .85; text-transform: uppercase; letter-spacing: 1px; }
-  .caixa .v { font-size: clamp(22px, 3vw, 32px); font-weight: 800; line-height: 1.1; }
+  .caixa { border-radius: 12px; padding: 6px 12px; display: flex; flex-direction: column; justify-content: center;
+    background: #253241; transition: background .4s; }
+  .caixa .r { font-size: 11px; opacity: .85; text-transform: uppercase; letter-spacing: 1px; white-space: nowrap; overflow: hidden; }
+  .caixa .v { font-size: clamp(21px, 3vw, 30px); font-weight: 800; line-height: 1.1; white-space: nowrap; }
   .caixa.perto { background: var(--laranja); }
   .caixa.chegou { background: var(--vermelho); animation: pulsa 1.2s infinite; }
   @keyframes pulsa { 50% { filter: brightness(1.25); } }
   .caixa.taxa { background: var(--cartao2); align-items: center; }
 
   /* ---------- componentes ---------- */
-  .grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 12px; }
-  .cartao { background: var(--cartao); border: 1px solid var(--borda); border-radius: 14px; padding: 14px 16px; }
-  .cartao h3 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: 1.2px; color: var(--fraco); font-weight: 700; }
-  .linha { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 4px 0; font-size: 16px; }
-  .linha span:first-child { color: var(--fraco); }
-  .linha span:last-child { text-align: right; }
-  .gr { font-size: 28px; font-weight: 800; }
-  .ok { color: #4fd06b; } .meio { color: var(--amarelo); } .ruim { color: #f05a5a; }
+  .grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+  .cartao { background: var(--cartao); border: 1px solid var(--borda); border-radius: 12px; padding: 12px 14px; }
+  .cartao h3 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: 1.2px; color: var(--fraco); font-weight: 700; }
+  .linhad { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 4px 0; font-size: 16px; }
+  .linhad span:first-child { color: var(--fraco); }
+  .linhad span:last-child { text-align: right; }
+  .gr { font-size: 26px; font-weight: 800; }
+  .ok { color: #4fd06b; } .md { color: var(--amarelo); } .ruim { color: #f05a5a; }
   .mono { font-family: Consolas, "Roboto Mono", monospace; font-size: 14px; white-space: pre-wrap; word-break: break-word;
-    background: #0e141b; border-radius: 8px; padding: 8px 10px; margin-top: 8px; user-select: text; }
+    background: #0c1218; border-radius: 8px; padding: 8px 10px; margin-top: 8px; user-select: text; }
   .erro { color: #f05a5a; margin: 6px 0; } .dica { color: var(--fraco); font-size: 14px; }
-  .botao { border: 0; border-radius: 10px; padding: 12px 14px; font-size: 16px; font-weight: 700; color: #fff;
-    background: #3a4a5c; cursor: pointer; }
-  .botao.azul { background: var(--azul); } .botao:active { filter: brightness(1.3); }
-  input[type=text], input[type=number], textarea { background: #0e141b; color: var(--texto); border: 1px solid var(--borda);
-    border-radius: 10px; padding: 11px 12px; font-size: 17px; width: 100%; font-family: inherit; user-select: text; }
-  .barra { height: 8px; border-radius: 4px; background: #2a3440; margin: 2px 0 9px; overflow: hidden; }
+  .botao { border: 0; border-radius: 9px; padding: 10px 14px; font-size: 15px; font-weight: 700; color: #fff;
+    background: #33424f; cursor: pointer; white-space: nowrap; }
+  .botao.ac { background: var(--acento2); }
+  .botao.ic { padding: 9px 11px; display: inline-flex; align-items: center; }
+  .botao.ic svg { width: 20px; height: 20px; }
+  .botao:active { filter: brightness(1.3); }
+  input[type=text], input[type=number], textarea { background: #0c1218; color: var(--texto); border: 1px solid var(--borda);
+    border-radius: 9px; padding: 10px 12px; font-size: 16px; width: 100%; font-family: inherit; user-select: text; }
+  .barra { height: 8px; border-radius: 4px; background: #263241; margin: 2px 0 9px; overflow: hidden; }
   .barra > div { height: 100%; width: 0; border-radius: 4px; transition: width .3s, background .3s; }
-  .cat { display: inline-block; padding: 2px 10px; border-radius: 8px; font-weight: 800; font-size: 13px; margin-left: 6px; color: #fff; }
+  .cat { display: inline-block; padding: 1px 9px; border-radius: 7px; font-weight: 800; font-size: 12px; margin-left: 6px; color: #fff; }
   .VFR { background: #2fa54a; } .MVFR { background: #3b82c4; } .IFR { background: #d32f2f; } .LIFR { background: #a020a0; }
 
-  /* ---------- mapa ---------- */
-  .mapa-tela { position: relative; flex: 1; }
-  #mapa { position: absolute; inset: 0; background: #0b1016; }
-  .faixa { position: absolute; z-index: 500; left: 12px; right: 12px; top: 12px; display: flex; gap: 8px; flex-wrap: wrap; pointer-events: none; }
-  .faixa > div { background: rgba(10,15,21,.88); border: 1px solid #2b3745; border-radius: 10px; padding: 6px 12px; }
-  .faixa .r { font-size: 11px; color: var(--fraco); text-transform: uppercase; letter-spacing: 1px; }
-  .faixa .v { font-size: 20px; font-weight: 800; }
-  .faixa .v.mag { color: var(--magenta); }
-  .seguir { position: absolute; z-index: 500; right: 12px; bottom: 14px; border: 0; border-radius: 12px;
-    padding: 12px 16px; font-weight: 700; font-size: 15px; background: var(--azul); color: #fff; }
-  .seguir.off { background: #3c4a5a; }
+  /* ---------- painel inicial ---------- */
+  .relogio { text-align: center; padding: 18px 0 8px; }
+  .relogio .h { font-size: clamp(50px, 9vw, 84px); font-weight: 300; letter-spacing: 2px; line-height: 1; }
+  .relogio .d { color: var(--fraco); font-size: 16px; margin-top: 6px; }
+  .resumo { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 10px; }
+  .resumo .cartao .gr { font-size: 24px; }
 
-  /* ---------- plano ---------- */
-  table.fixos { width: 100%; border-collapse: collapse; font-size: 16px; }
-  table.fixos th { text-align: left; color: var(--fraco); font-weight: 600; font-size: 12px; text-transform: uppercase;
-    padding: 7px 6px; border-bottom: 1px solid var(--borda); background: var(--cartao); }
-  table.fixos td { padding: 9px 6px; border-bottom: 1px solid #222b36; }
-  table.fixos tr.passado td { color: #5b6773; }
-  table.fixos tr.proximo td { background: rgba(214, 91, 240, .2); color: #fff; font-weight: 700; }
-  table.fixos .n { text-align: right; font-variant-numeric: tabular-nums; }
-  .rota-grande { font-size: 30px; font-weight: 800; }
-  .progresso { height: 10px; background: #2a3440; border-radius: 5px; overflow: hidden; margin: 10px 0 4px; }
-  .progresso div { height: 100%; background: linear-gradient(90deg, var(--azul), var(--magenta)); width: 0; }
+  /* ---------- mapa (um só, que muda de lugar) ---------- */
+  .slot { position: relative; flex: 1; min-height: 0; }
+  #mapaCaixa { position: absolute; inset: 0; }
+  #mapa { position: absolute; inset: 0; background: #0a0f14; }
+  .faixa { position: absolute; z-index: 500; left: 10px; right: 54px; top: 10px; display: flex; gap: 6px; flex-wrap: wrap; pointer-events: none; }
+  .faixa > div { background: rgba(8,12,17,.88); border: 1px solid #2b3847; border-radius: 9px; padding: 4px 10px; }
+  .faixa .r { font-size: 10px; color: var(--fraco); text-transform: uppercase; letter-spacing: 1px; }
+  .faixa .v { font-size: 18px; font-weight: 800; }
+  .faixa .v.rt { color: var(--rota); }
+  .ferramentas { position: absolute; z-index: 500; right: 8px; top: 10px; display: flex; flex-direction: column; gap: 6px; }
+  .ferramentas button { width: 40px; height: 40px; border: 0; border-radius: 9px; background: rgba(8,12,17,.9); color: #dfe7ef;
+    display: flex; align-items: center; justify-content: center; border: 1px solid #2b3847; }
+  .ferramentas button.on { background: var(--acento); color: #04110f; }
+  .ferramentas svg { width: 22px; height: 22px; }
+  .escala-nada { position: absolute; z-index: 400; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--fraco); padding: 20px; text-align: center; }
+
+  /* ---------- plano: lista + mapa ---------- */
+  .dividido { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .lista { flex: 1.15; overflow-y: auto; min-height: 0; padding: 6px 12px 12px; }
+  .dividido.so-lista .slot { display: none; }
+  .dividido.so-mapa .lista { display: none; }
+  .divisor { flex: none; height: 26px; display: flex; align-items: center; justify-content: center; gap: 8px;
+    background: var(--cartao); border-top: 1px solid var(--borda); border-bottom: 1px solid var(--borda); }
+  .divisor button { border: 0; background: var(--cartao2); color: var(--texto); border-radius: 6px; font-size: 12px; padding: 3px 10px; font-weight: 700; }
+  .fase { position: relative; padding-left: 26px; }
+  .fase::before { content: ""; position: absolute; left: 9px; top: 0; bottom: 0; width: 3px; background: var(--cor, #555); opacity: .8; }
+  .fase .titulo { position: relative; display: flex; align-items: center; gap: 8px; padding: 10px 0 6px; color: var(--fraco); font-size: 15px; }
+  .fase .titulo::before { content: ""; position: absolute; left: -25px; width: 17px; height: 17px; border-radius: 50%;
+    background: var(--cor); border: 3px solid var(--tela); }
+  .fase .titulo b { color: var(--texto); font-size: 16px; }
+  .fixo { display: grid; grid-template-columns: 1.4fr .9fr .9fr .8fr .8fr .8fr; align-items: center; gap: 4px;
+    padding: 9px 10px; margin-bottom: 3px; background: var(--cartao); border-radius: 7px; font-variant-numeric: tabular-nums; font-size: 15px; }
+  .fixo > span:not(:first-child) { text-align: right; }
+  .fixo .id { font-weight: 800; font-family: Consolas, "Roboto Mono", monospace; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+  .fixo .tri { width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-bottom: 10px solid #9fb0c2; }
+  .fixo .alt { color: #c9a8ff; }
+  .fixo.passado { opacity: .42; }
+  .fixo.proximo { background: rgba(255, 95, 210, .16); outline: 2px solid rgba(255, 95, 210, .6); }
+  .fixo.proximo .tri { border-bottom-color: var(--rota); }
+  .cabfix { display: grid; grid-template-columns: 1.4fr .9fr .9fr .8fr .8fr .8fr; gap: 4px; padding: 4px 10px 6px; font-size: 12px;
+    color: var(--fraco); text-transform: uppercase; letter-spacing: .5px; }
+  .cabfix > span:not(:first-child) { text-align: right; }
+  .sb { display: flex; gap: 6px; align-items: center; flex: 1 1 260px; }
 
   /* ---------- checklists ---------- */
-  .abas-lista { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 10px; }
+  .abas-lista { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 8px; }
   .abas-lista button { flex: none; border: 1px solid var(--borda); background: var(--cartao); color: var(--fraco);
-    border-radius: 10px; padding: 10px 14px; font-size: 15px; font-weight: 700; }
-  .abas-lista button.ativa { background: var(--azul); color: #fff; border-color: var(--azul); }
-  .item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px;
-    background: var(--cartao); border: 1px solid var(--borda); border-radius: 12px; margin-bottom: 8px; font-size: 17px; cursor: pointer; }
-  .item .acao { color: var(--ciano); font-weight: 700; text-align: right; }
+    border-radius: 9px; padding: 9px 12px; font-size: 14px; font-weight: 700; }
+  .abas-lista button.ativa { background: var(--acento2); color: #fff; border-color: var(--acento2); }
+  .item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 13px;
+    background: var(--cartao); border: 1px solid var(--borda); border-radius: 10px; margin-bottom: 7px; font-size: 17px; cursor: pointer; }
+  .item .acao { color: var(--acento); font-weight: 700; text-align: right; }
   .item.feito { opacity: .5; } .item.feito .nome { text-decoration: line-through; }
   .item .marca { width: 26px; height: 26px; border-radius: 7px; border: 2px solid #4a5868; flex: none; display: flex; align-items: center; justify-content: center; }
   .item.feito .marca { background: var(--verde); border-color: var(--verde); }
 
-  /* ---------- piloto auxiliar ---------- */
-  .eventos { font-family: Consolas, "Roboto Mono", monospace; font-size: 13px; max-height: 36vh; overflow-y: auto; }
+  .eventos { font-family: Consolas, "Roboto Mono", monospace; font-size: 13px; max-height: 40vh; overflow-y: auto; }
   .eventos div { padding: 3px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .eventos .hora { color: var(--fraco); margin-right: 8px; }
 
   .desconectado { position: fixed; inset: 0; background: rgba(0,0,0,.78); display: none; z-index: 9999;
     align-items: center; justify-content: center; text-align: center; font-size: 22px; padding: 30px; }
   .desconectado.ativo { display: flex; }
-  .aviso { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); background: #263240;
+  .aviso { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); background: #263240;
     padding: 10px 18px; border-radius: 10px; font-size: 16px; opacity: 0; transition: opacity .3s; z-index: 9000; }
   .aviso.ativo { opacity: 1; }
-  @media (max-width: 700px) {
-    .apps { grid-template-columns: repeat(3, 1fr); }
-    .dock { grid-template-columns: 60px 1.2fr 1fr; } .dock .taxa { display: none; }
+
+  /* tablet deitado: lista e mapa lado a lado */
+  @media (orientation: landscape) and (min-width: 900px) {
+    .dividido { flex-direction: row; }
+    .divisor { height: auto; width: 26px; flex-direction: column; border: 0; border-left: 1px solid var(--borda); border-right: 1px solid var(--borda); }
+    .divisor button { writing-mode: vertical-rl; padding: 10px 3px; }
   }
 </style>
 </head>
 <body>
 <div class="tablet">
-  <!-- ===== barra de status ===== -->
-  <div class="status">
-    <div id="stHora">--:--</div>
-    <div class="meio" id="stAviao">Flight Bag</div>
-    <div class="dir"><span id="stTaxa"></span><span><span class="ponto" id="stPonto"></span><span id="stConexao">sem conexão</span></span></div>
+  <!-- ===== topo ===== -->
+  <div class="topo">
+    <div class="esq"><span class="selo" id="tpTaxa">SIM --</span><span class="aviao" id="tpAviao">Flight Bag</span></div>
+    <div class="dir"><span id="tpData">---</span><span class="ponto" id="tpPonto" title="conexão com o PC"></span></div>
   </div>
 
-  <div class="telas">
-    <!-- ===== INÍCIO ===== -->
-    <section class="tela inicio ativa" id="t-inicio">
-      <div class="relogio">
-        <div class="h" id="inHora">--:--</div>
-        <div class="d" id="inData">hora local no simulador</div>
-      </div>
-      <div class="resumo-voo" id="inResumo"></div>
-      <div class="apps">
-        <div class="app" data-app="mapa"><div class="icone" style="background:linear-gradient(145deg,#2d7be0,#1a4fa0)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/></svg></div><span>Mapa</span></div>
-        <div class="app" data-app="plano"><div class="icone" style="background:linear-gradient(145deg,#b44bdc,#6c2aa0)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="M7 17c5-1 3-8 10-10"/></svg></div><span>Plano de voo</span></div>
-        <div class="app" data-app="clima"><div class="icone" style="background:linear-gradient(145deg,#38b6d6,#1a6f9a)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round"><path d="M7 18h10a4 4 0 0 0 0-8 6 6 0 0 0-11.5 1.5A3.3 3.3 0 0 0 7 18z"/><path d="M9 21l1-2M13 21l1-2"/></svg></div><span>Clima</span></div>
-        <div class="app" data-app="aeronave"><div class="icone" style="background:linear-gradient(145deg,#f2a33a,#c06a10)">
-          <svg viewBox="0 0 24 24" fill="#fff"><path d="M12 2c.8 0 1.3.9 1.3 2.2v5.3l7.7 4.3v2l-7.7-2.2v4.3l2.2 1.6V21L12 20l-3.5 1v-1.5l2.2-1.6v-4.3L3 15.8v-2l7.7-4.3V4.2C10.7 2.9 11.2 2 12 2z"/></svg></div><span>Aeronave</span></div>
-        <div class="app" data-app="checklists"><div class="icone" style="background:linear-gradient(145deg,#37b46a,#1d7a44)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17"/><path d="M11 6h9M11 12h9M11 18h9"/></svg></div><span>Checklists</span></div>
-        <div class="app" data-app="calc"><div class="icone" style="background:linear-gradient(145deg,#5b6b80,#343f4f)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 12h2M14 12h2M8 16h2M14 16h2"/></svg></div><span>Calculadoras</span></div>
-        <div class="app" data-app="notas"><div class="icone" style="background:linear-gradient(145deg,#f2d04a,#c39a12)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round"><path d="M6 3h9l3 3v15H6z"/><path d="M9 10h6M9 14h6M9 18h4"/></svg></div><span>Notas</span></div>
-        <div class="app" data-app="piloto"><div class="icone" style="background:linear-gradient(145deg,#e85d5d,#9e2a2a)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="13" r="8"/><path d="M12 13l4-4M12 5V3M9 3h6"/></svg></div><span>Piloto auxiliar</span></div>
-      </div>
-    </section>
+  <div class="meio">
+    <!-- ===== trilho de apps ===== -->
+    <nav class="trilho" id="trilho">
+      <button data-app="inicio" class="ativo" title="Início"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg></button>
+      <button data-app="plano" title="Plano de voo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="6" r="2.2"/><circle cx="18" cy="18" r="2.2"/><path d="M8.2 6H15a3 3 0 0 1 0 6H9a3 3 0 0 0 0 6h6.8"/></svg></button>
+      <button data-app="mapa" title="Mapa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/></svg></button>
+      <button data-app="clima" title="Clima"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 17h10a4 4 0 0 0 0-8 6 6 0 0 0-11.5 1.5A3.3 3.3 0 0 0 7 17z"/><path d="M9 21l1-2M13 21l1-2"/></svg></button>
+      <button data-app="aeronave" title="Aeronave"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c.8 0 1.3.9 1.3 2.2v5.3l7.7 4.3v2l-7.7-2.2v4.3l2.2 1.6V21L12 20l-3.5 1v-1.5l2.2-1.6v-4.3L3 15.8v-2l7.7-4.3V4.2C10.7 2.9 11.2 2 12 2z"/></svg></button>
+      <div class="sep"></div>
+      <button data-app="checklists" title="Checklists"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17"/><path d="M11 6h9M11 12h9M11 18h9"/></svg></button>
+      <button data-app="calc" title="Calculadoras"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 12h2M14 12h2M8 16h2M14 16h2"/></svg></button>
+      <button data-app="notas" title="Notas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 3h9l3 3v15H6z"/><path d="M9 10h6M9 14h6M9 18h4"/></svg></button>
+      <div class="sep"></div>
+      <button data-app="piloto" title="Piloto auxiliar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="13" r="8"/><path d="M12 13l4-4M12 5V3M9 3h6"/></svg></button>
+      <div class="icao" id="trDestino"></div>
+    </nav>
 
-    <!-- ===== MAPA ===== -->
-    <section class="tela" id="t-mapa">
-      <div class="cab"><button class="voltar" onclick="abrir('inicio')">‹ Início</button><h1>Mapa</h1></div>
-      <div class="mapa-tela">
-        <div id="mapa"></div>
-        <div class="faixa">
-          <div><div class="r">GS</div><div class="v" id="mGs">---</div></div>
-          <div><div class="r">ALT</div><div class="v" id="mAlt">---</div></div>
-          <div><div class="r">TRK</div><div class="v" id="mTrk">---</div></div>
-          <div><div class="r">Próximo</div><div class="v mag" id="mWp">---</div></div>
-          <div><div class="r">Distância</div><div class="v" id="mWpDist">---</div></div>
-          <div><div class="r">ETE WP</div><div class="v" id="mWpEte">---</div></div>
-          <div><div class="r">Vento</div><div class="v" id="mVento">---</div></div>
-        </div>
-        <button id="seguir" class="seguir" onclick="alternarSeguir()">Seguindo o avião</button>
-      </div>
-    </section>
-
-    <!-- ===== PLANO ===== -->
-    <section class="tela" id="t-plano">
-      <div class="cab"><button class="voltar" onclick="abrir('inicio')">‹ Início</button><h1>Plano de voo</h1>
-        <button class="botao" onclick="carregarPlano(true)">Recarregar</button></div>
-      <div class="corpo">
-        <div class="cartao" style="margin-bottom:12px">
-          <h3>SimBrief</h3>
-          <div style="display:flex;gap:8px">
-            <input type="text" id="sbUsuario" placeholder="Seu usuário do SimBrief (Navigraph Alias)" autocomplete="off">
-            <button class="botao azul" style="white-space:nowrap" onclick="salvarSimbrief()">Carregar plano</button>
+    <div class="telas">
+      <!-- ===== INÍCIO ===== -->
+      <section class="tela ativa" id="t-inicio">
+        <div class="corpo">
+          <div class="relogio"><div class="h" id="inHora">--:--</div><div class="d" id="inData">hora local no simulador</div></div>
+          <div class="cartao" style="margin-top:8px">
+            <h3>Voo</h3>
+            <div class="gr" id="inRota" style="font-size:30px">---</div>
+            <div class="dica" id="inRotaNomes"></div>
+            <div class="barra" style="height:10px;margin-top:10px"><div id="inProg" style="background:linear-gradient(90deg,var(--f-partida),var(--rota))"></div></div>
           </div>
-          <div class="erro" id="planoErro"></div>
-        </div>
-        <div id="planoConteudo"></div>
-      </div>
-    </section>
-
-    <!-- ===== CLIMA ===== -->
-    <section class="tela" id="t-clima">
-      <div class="cab"><button class="voltar" onclick="abrir('inicio')">‹ Início</button><h1>Clima</h1>
-        <button class="botao" onclick="carregarClima()">Atualizar</button></div>
-      <div class="corpo">
-        <div class="cartao" style="margin-bottom:12px">
-          <h3>Na posição do avião (simulador)</h3>
-          <div class="grade">
-            <div class="linha"><span>Vento</span><span class="gr" id="cVento">---</span></div>
-            <div class="linha"><span>Temperatura</span><span class="gr" id="cTemp">---</span></div>
-            <div class="linha"><span>Pressão (QNH)</span><span class="gr" id="cPressao">---</span></div>
-            <div class="linha"><span>Visibilidade</span><span class="gr" id="cVisib">---</span></div>
-            <div class="linha"><span>Precipitação</span><span class="gr" id="cPrecip">---</span></div>
+          <div class="resumo">
+            <div class="cartao"><h3>Próximo ponto</h3><div class="gr" id="inWp">---</div><div class="dica" id="inWpInfo"></div></div>
+            <div class="cartao"><h3>Chegada</h3><div class="gr" id="inEta">---</div><div class="dica" id="inEtaInfo"></div></div>
+            <div class="cartao"><h3>Vento</h3><div class="gr" id="inVento">---</div><div class="dica" id="inTemp"></div></div>
+            <div class="cartao"><h3>Estabilidade</h3><div class="gr" id="inSit">---</div><div class="dica" id="inSitInfo"></div></div>
           </div>
         </div>
-        <div class="dica" id="climaInfo" style="margin:0 2px 8px">METAR e TAF dos aeroportos do plano</div>
-        <div class="erro" id="climaErro"></div>
-        <div class="grade" id="climaEstacoes"></div>
-      </div>
-    </section>
+      </section>
 
-    <!-- ===== AERONAVE ===== -->
-    <section class="tela" id="t-aeronave">
-      <div class="cab"><button class="voltar" onclick="abrir('inicio')">‹ Início</button><h1>Aeronave</h1></div>
-      <div class="corpo">
-        <div class="grade">
+      <!-- ===== PLANO: rota em cima, mapa embaixo ===== -->
+      <section class="tela" id="t-plano">
+        <div class="cab">
+          <h1>Rota</h1>
+          <div class="sb"><input type="text" id="sbUsuario" placeholder="Usuário SimBrief" autocomplete="off">
+            <button class="botao ac" onclick="salvarSimbrief()">Carregar</button></div>
+          <button class="botao ic" title="Recarregar" onclick="carregarPlano(true)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
+        </div>
+        <div class="dividido" id="dividido">
+          <div class="lista" id="planoLista"><div class="erro" id="planoErro"></div><div id="planoConteudo"></div></div>
+          <div class="divisor"><button onclick="modoDivisao('so-lista')">só rota</button><button onclick="modoDivisao('')">rota + mapa</button><button onclick="modoDivisao('so-mapa')">só mapa</button></div>
+          <div class="slot" id="slotPlano"></div>
+        </div>
+      </section>
+
+      <!-- ===== MAPA ===== -->
+      <section class="tela" id="t-mapa"><div class="slot" id="slotMapa"></div></section>
+
+      <!-- ===== CLIMA ===== -->
+      <section class="tela" id="t-clima">
+        <div class="cab"><h1>Clima</h1><button class="botao" onclick="carregarClima()">Atualizar</button></div>
+        <div class="corpo">
+          <div class="cartao" style="margin-bottom:10px"><h3>Na posição do avião (simulador)</h3>
+            <div class="grade">
+              <div class="linhad"><span>Vento</span><span class="gr" id="cVento">---</span></div>
+              <div class="linhad"><span>Temperatura</span><span class="gr" id="cTemp">---</span></div>
+              <div class="linhad"><span>Pressão (QNH)</span><span class="gr" id="cPressao">---</span></div>
+              <div class="linhad"><span>Visibilidade</span><span class="gr" id="cVisib">---</span></div>
+              <div class="linhad"><span>Precipitação</span><span class="gr" id="cPrecip">---</span></div>
+            </div></div>
+          <div class="dica" id="climaInfo" style="margin:0 2px 8px">METAR e TAF dos aeroportos do plano</div>
+          <div class="erro" id="climaErro"></div>
+          <div class="grade" id="climaEstacoes"></div>
+        </div>
+      </section>
+
+      <!-- ===== AERONAVE ===== -->
+      <section class="tela" id="t-aeronave">
+        <div class="cab"><h1>Aeronave</h1></div>
+        <div class="corpo"><div class="grade">
           <div class="cartao"><h3>Velocidades e altitude</h3>
-            <div class="linha"><span>IAS</span><span class="gr" id="aIas">---</span></div>
-            <div class="linha"><span>TAS</span><span id="aTas">---</span></div>
-            <div class="linha"><span>GS</span><span id="aGs">---</span></div>
-            <div class="linha"><span>Altitude</span><span class="gr" id="aAlt">---</span></div>
-            <div class="linha"><span>VS</span><span id="aVs">---</span></div></div>
+            <div class="linhad"><span>IAS</span><span class="gr" id="aIas">---</span></div>
+            <div class="linhad"><span>TAS</span><span id="aTas">---</span></div>
+            <div class="linhad"><span>GS</span><span id="aGs">---</span></div>
+            <div class="linhad"><span>Altitude</span><span class="gr" id="aAlt">---</span></div>
+            <div class="linhad"><span>VS</span><span id="aVs">---</span></div></div>
           <div class="cartao"><h3>Combustível e peso</h3>
-            <div class="linha"><span>Combustível</span><span class="gr" id="aComb">---</span></div>
-            <div class="linha"><span>Em peso</span><span id="aCombPeso">---</span></div>
-            <div class="linha"><span>Peso total</span><span id="aPeso">---</span></div>
-            <div class="linha"><span>Planejado no pouso</span><span id="aCombPouso">---</span></div></div>
+            <div class="linhad"><span>Combustível</span><span class="gr" id="aComb">---</span></div>
+            <div class="linhad"><span>Em peso</span><span id="aCombPeso">---</span></div>
+            <div class="linhad"><span>Peso total</span><span id="aPeso">---</span></div>
+            <div class="linhad"><span>Planejado no pouso</span><span id="aCombPouso">---</span></div></div>
           <div class="cartao"><h3>Rádios</h3>
-            <div class="linha"><span>COM1</span><span class="gr" id="aCom1">---</span></div>
-            <div class="linha"><span>NAV1</span><span class="gr" id="aNav1">---</span></div></div>
+            <div class="linhad"><span>COM1</span><span class="gr" id="aCom1">---</span></div>
+            <div class="linhad"><span>NAV1</span><span class="gr" id="aNav1">---</span></div></div>
           <div class="cartao"><h3>Tempo</h3>
-            <div class="linha"><span>Hora local (sim)</span><span class="gr" id="aHoraLocal">---</span></div>
-            <div class="linha"><span>Hora UTC (sim)</span><span id="aHoraZulu">---</span></div>
-            <div class="linha"><span>Até o destino</span><span class="gr" id="aEte">---</span></div>
-            <div class="linha"><span>Em tempo real</span><span id="aEteReal">---</span></div></div>
-        </div>
-      </div>
-    </section>
+            <div class="linhad"><span>Hora local (sim)</span><span class="gr" id="aHoraLocal">---</span></div>
+            <div class="linhad"><span>Hora UTC (sim)</span><span id="aHoraZulu">---</span></div>
+            <div class="linhad"><span>Até o destino</span><span class="gr" id="aEte">---</span></div>
+            <div class="linhad"><span>Em tempo real</span><span id="aEteReal">---</span></div></div>
+        </div></div>
+      </section>
 
-    <!-- ===== CHECKLISTS ===== -->
-    <section class="tela" id="t-checklists">
-      <div class="cab"><button class="voltar" onclick="abrir('inicio')">‹ Início</button><h1>Checklists</h1>
-        <button class="botao" onclick="editarChecklist()" id="ckEditar">Editar</button>
-        <button class="botao" onclick="zerarChecklist()">Zerar</button></div>
-      <div class="corpo">
-        <div class="abas-lista" id="ckAbas"></div>
-        <div id="ckItens"></div>
-        <div id="ckEdicao" style="display:none">
-          <div class="dica" style="margin-bottom:6px">Uma linha por item, no formato <b>Item ... Ação</b>. Linhas começando com <b>#</b> criam uma nova lista.</div>
-          <textarea id="ckTexto" rows="18"></textarea>
-          <div style="display:flex;gap:8px;margin-top:8px">
-            <button class="botao azul" onclick="salvarChecklist()">Salvar</button>
-            <button class="botao" onclick="restaurarChecklist()">Restaurar padrão</button>
+      <!-- ===== CHECKLISTS ===== -->
+      <section class="tela" id="t-checklists">
+        <div class="cab"><h1>Checklists</h1><button class="botao" onclick="editarChecklist()" id="ckEditar">Editar</button>
+          <button class="botao" onclick="zerarChecklist()">Zerar</button></div>
+        <div class="corpo">
+          <div class="abas-lista" id="ckAbas"></div>
+          <div id="ckItens"></div>
+          <div id="ckEdicao" style="display:none">
+            <div class="dica" style="margin-bottom:6px">Uma linha por item, no formato <b>Item ... Ação</b>. Linhas começando com <b>#</b> criam uma nova lista.</div>
+            <textarea id="ckTexto" rows="18"></textarea>
+            <div style="display:flex;gap:8px;margin-top:8px"><button class="botao ac" onclick="salvarChecklist()">Salvar</button>
+              <button class="botao" onclick="restaurarChecklist()">Restaurar padrão</button></div>
           </div>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <!-- ===== CALCULADORAS ===== -->
-    <section class="tela" id="t-calc">
-      <div class="cab"><button class="voltar" onclick="abrir('inicio')">‹ Início</button><h1>Calculadoras</h1></div>
-      <div class="corpo">
-        <div class="grade">
+      <!-- ===== CALCULADORAS ===== -->
+      <section class="tela" id="t-calc">
+        <div class="cab"><h1>Calculadoras</h1></div>
+        <div class="corpo"><div class="grade">
           <div class="cartao"><h3>Planejamento de descida</h3>
-            <div class="linha"><span>Altitude atual (ft)</span><span><input type="number" id="dAtual" style="width:130px"></span></div>
-            <div class="linha"><span>Altitude alvo (ft)</span><span><input type="number" id="dAlvo" value="3000" style="width:130px"></span></div>
-            <div class="linha"><span>Ângulo (°)</span><span><input type="number" id="dAngulo" value="3" step="0.5" style="width:130px"></span></div>
-            <div class="linha"><span>GS (kt)</span><span><input type="number" id="dGs" style="width:130px"></span></div>
+            <div class="linhad"><span>Altitude atual (ft)</span><span><input type="number" id="dAtual" style="width:120px"></span></div>
+            <div class="linhad"><span>Altitude alvo (ft)</span><span><input type="number" id="dAlvo" value="3000" style="width:120px"></span></div>
+            <div class="linhad"><span>Ângulo (°)</span><span><input type="number" id="dAngulo" value="3" step="0.5" style="width:120px"></span></div>
+            <div class="linhad"><span>GS (kt)</span><span><input type="number" id="dGs" style="width:120px"></span></div>
             <button class="botao" style="margin:6px 0" onclick="usarDadosAtuais()">Usar dados do avião</button>
-            <div class="linha"><span>Iniciar descida a</span><span class="gr" id="dTod">---</span></div>
-            <div class="linha"><span>Razão de descida</span><span class="gr" id="dVs">---</span></div>
-            <div class="linha"><span>Tempo de descida</span><span id="dTempo">---</span></div>
-            <div class="linha"><span>Distância até o destino agora</span><span id="dDest">---</span></div></div>
+            <div class="linhad"><span>Iniciar descida a</span><span class="gr" id="dTod">---</span></div>
+            <div class="linhad"><span>Razão de descida</span><span class="gr" id="dVs">---</span></div>
+            <div class="linhad"><span>Tempo de descida</span><span id="dTempo">---</span></div>
+            <div class="linhad"><span>Até o destino agora</span><span id="dDest">---</span></div></div>
           <div class="cartao"><h3>Combustível</h3>
-            <div class="linha"><span>Galões (US)</span><span><input type="number" id="cGal" style="width:130px"></span></div>
-            <div class="linha"><span>Litros</span><span id="cLitros">---</span></div>
-            <div class="linha"><span>AvGas (lb / kg)</span><span id="cAvgas">---</span></div>
-            <div class="linha"><span>Jet A (lb / kg)</span><span id="cJet">---</span></div>
-            <div class="linha" style="margin-top:8px"><span>Peso (lb)</span><span><input type="number" id="cLb" style="width:130px"></span></div>
-            <div class="linha"><span>Em kg</span><span id="cKg">---</span></div></div>
+            <div class="linhad"><span>Galões (US)</span><span><input type="number" id="cGal" style="width:120px"></span></div>
+            <div class="linhad"><span>Litros</span><span id="cLitros">---</span></div>
+            <div class="linhad"><span>AvGas (lb / kg)</span><span id="cAvgas">---</span></div>
+            <div class="linhad"><span>Jet A (lb / kg)</span><span id="cJet">---</span></div>
+            <div class="linhad" style="margin-top:8px"><span>Peso (lb)</span><span><input type="number" id="cLb" style="width:120px"></span></div>
+            <div class="linhad"><span>Em kg</span><span id="cKg">---</span></div></div>
           <div class="cartao"><h3>Pressão e temperatura</h3>
-            <div class="linha"><span>QNH (hPa)</span><span><input type="number" id="pHpa" style="width:130px"></span></div>
-            <div class="linha"><span>Em inHg</span><span id="pInhg">---</span></div>
-            <div class="linha" style="margin-top:8px"><span>Temperatura (°C)</span><span><input type="number" id="tC" style="width:130px"></span></div>
-            <div class="linha"><span>Em °F</span><span id="tF">---</span></div></div>
+            <div class="linhad"><span>QNH (hPa)</span><span><input type="number" id="pHpa" style="width:120px"></span></div>
+            <div class="linhad"><span>Em inHg</span><span id="pInhg">---</span></div>
+            <div class="linhad" style="margin-top:8px"><span>Temperatura (°C)</span><span><input type="number" id="tC" style="width:120px"></span></div>
+            <div class="linhad"><span>Em °F</span><span id="tF">---</span></div></div>
           <div class="cartao"><h3>Vento na pista</h3>
-            <div class="linha"><span>Pista (°)</span><span><input type="number" id="vPista" placeholder="ex.: 090" style="width:130px"></span></div>
-            <div class="linha"><span>Vento de (°)</span><span><input type="number" id="vDir" style="width:130px"></span></div>
-            <div class="linha"><span>Velocidade (kt)</span><span><input type="number" id="vVel" style="width:130px"></span></div>
+            <div class="linhad"><span>Pista (°)</span><span><input type="number" id="vPista" placeholder="ex.: 090" style="width:120px"></span></div>
+            <div class="linhad"><span>Vento de (°)</span><span><input type="number" id="vDir" style="width:120px"></span></div>
+            <div class="linhad"><span>Velocidade (kt)</span><span><input type="number" id="vVel" style="width:120px"></span></div>
             <button class="botao" style="margin:6px 0" onclick="usarVentoAtual()">Usar vento atual</button>
-            <div class="linha"><span>Cabeça / cauda</span><span class="gr" id="vCab">---</span></div>
-            <div class="linha"><span>Través</span><span class="gr" id="vTraves">---</span></div></div>
-        </div>
-      </div>
-    </section>
+            <div class="linhad"><span>Cabeça / cauda</span><span class="gr" id="vCab">---</span></div>
+            <div class="linhad"><span>Través</span><span class="gr" id="vTraves">---</span></div></div>
+        </div></div>
+      </section>
 
-    <!-- ===== NOTAS ===== -->
-    <section class="tela" id="t-notas">
-      <div class="cab"><button class="voltar" onclick="abrir('inicio')">‹ Início</button><h1>Notas</h1>
-        <button class="botao" onclick="carimbar()">+ Hora e posição</button></div>
-      <div class="corpo" style="display:flex">
-        <textarea id="notas" style="flex:1;min-height:60vh;font-family:Consolas,monospace;font-size:17px"
-          placeholder="Frequências, autorizações, ATIS, observações…"></textarea>
-      </div>
-    </section>
+      <!-- ===== NOTAS ===== -->
+      <section class="tela" id="t-notas">
+        <div class="cab"><h1>Notas</h1><button class="botao" onclick="carimbar()">+ Hora e posição</button></div>
+        <div class="corpo" style="display:flex"><textarea id="notas" style="flex:1;min-height:55vh;font-family:Consolas,monospace;font-size:17px"
+          placeholder="Frequências, autorizações, ATIS, observações…"></textarea></div>
+      </section>
 
-    <!-- ===== PILOTO AUXILIAR ===== -->
-    <section class="tela" id="t-piloto">
-      <div class="cab"><button class="voltar" onclick="abrir('inicio')">‹ Início</button><h1>Piloto auxiliar</h1></div>
-      <div class="corpo">
-        <div class="grade">
-          <div class="cartao"><h3>Estabilidade</h3>
-            <div id="situacao" class="gr">---</div>
-            <div id="falta" class="dica" style="color:var(--amarelo);margin:4px 0 10px"></div>
-            <div class="linha"><span>Rotação bank</span><span id="vBank">---</span></div><div class="barra"><div id="bBank"></div></div>
-            <div class="linha"><span>Rotação pitch</span><span id="vPitch">---</span></div><div class="barra"><div id="bPitch"></div></div>
-            <div class="linha"><span>Variação VS</span><span id="vVs">---</span></div><div class="barra"><div id="bVs"></div></div></div>
-          <div class="cartao"><h3>Rota e HDG</h3>
-            <div class="linha"><span>HDG / alvo</span><span id="hdg">---</span></div>
-            <div class="linha"><span>CRS</span><span id="crs">---</span></div>
-            <div class="linha"><span>Proa / trilha</span><span id="proa">---</span></div>
-            <div class="linha"><span>Próximo WP</span><span id="wp">---</span></div>
-            <div class="linha"><span>Modo HDG</span><span id="modoHdg">---</span></div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">
-              <button class="botao" onclick="comando('hdg_auto')">HDG automático</button>
-              <button class="botao" onclick="comando('despausar')">Despausar simulador</button></div></div>
+      <!-- ===== PILOTO AUXILIAR ===== -->
+      <section class="tela" id="t-piloto">
+        <div class="cab"><h1>Piloto auxiliar</h1></div>
+        <div class="corpo">
+          <div class="grade">
+            <div class="cartao"><h3>Estabilidade</h3>
+              <div id="situacao" class="gr">---</div>
+              <div id="falta" class="dica" style="color:var(--amarelo);margin:4px 0 10px"></div>
+              <div class="linhad"><span>Rotação bank</span><span id="vBank">---</span></div><div class="barra"><div id="bBank"></div></div>
+              <div class="linhad"><span>Rotação pitch</span><span id="vPitch">---</span></div><div class="barra"><div id="bPitch"></div></div>
+              <div class="linhad"><span>Variação VS</span><span id="vVs">---</span></div><div class="barra"><div id="bVs"></div></div></div>
+            <div class="cartao"><h3>Rota e HDG</h3>
+              <div class="linhad"><span>HDG / alvo</span><span id="hdg">---</span></div>
+              <div class="linhad"><span>CRS</span><span id="crs">---</span></div>
+              <div class="linhad"><span>Proa / trilha</span><span id="proa">---</span></div>
+              <div class="linhad"><span>Próximo WP</span><span id="wp">---</span></div>
+              <div class="linhad"><span>Modo HDG</span><span id="modoHdg">---</span></div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">
+                <button class="botao" onclick="comando('hdg_auto')">HDG automático</button>
+                <button class="botao" onclick="comando('despausar')">Despausar simulador</button></div></div>
+          </div>
+          <div class="cartao" style="margin-top:10px"><h3>Eventos</h3><div class="eventos" id="eventos"></div></div>
         </div>
-        <div class="cartao" style="margin-top:12px"><h3>Eventos</h3><div class="eventos" id="eventos"></div></div>
-      </div>
-    </section>
+      </section>
+    </div>
   </div>
 
   <!-- ===== dock ===== -->
   <div class="dock">
-    <button class="casa" onclick="abrir('inicio')" aria-label="Início">
-      <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9h-6v-6H9v6H3z"/></svg></button>
     <button id="play" class="play aguarda" onclick="comando('play_pause')">…</button>
     <div id="distCaixa" class="caixa"><div class="r" id="destinoNome">Destino</div><div class="v" id="distValor">--- NM</div></div>
     <div class="caixa taxa"><div class="r">Sim</div><div class="v" id="taxaValor">--</div></div>
+  </div>
+</div>
+
+<!-- mapa único: é movido entre a tela Mapa e a tela Rota -->
+<div id="mapaCaixa" style="display:none">
+  <div id="mapa"></div>
+  <div class="faixa" id="faixa">
+    <div><div class="r">GS</div><div class="v" id="mGs">---</div></div>
+    <div><div class="r">ALT</div><div class="v" id="mAlt">---</div></div>
+    <div><div class="r">TRK</div><div class="v" id="mTrk">---</div></div>
+    <div><div class="r">Próximo</div><div class="v rt" id="mWp">---</div></div>
+    <div><div class="r">Dist</div><div class="v" id="mWpDist">---</div></div>
+    <div><div class="r">ETE</div><div class="v" id="mWpEte">---</div></div>
+  </div>
+  <div class="ferramentas">
+    <button id="btSeguir" class="on" title="Centralizar no avião" onclick="alternarSeguir()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+    <button id="btRota" title="Mostrar rota inteira" onclick="verRotaInteira()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M7.5 16.5l9-9"/></svg></button>
+    <button id="btMapa" title="Tipo de mapa" onclick="trocarFundo()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg></button>
   </div>
 </div>
 
@@ -387,69 +404,98 @@ const guardar = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
 const ler = (k, padrao) => { try { const v = localStorage.getItem(k); return v === null ? padrao : v; } catch (e) { return padrao; } };
 function duracao(seg) { if (!num(seg) || seg < 0) return "---"; const h = Math.floor(seg / 3600), m = Math.round(seg % 3600 / 60);
   return h ? `${h}h${String(m).padStart(2, "0")}` : `${m} min`; }
+function mmss(seg) { if (!num(seg) || seg < 0) return "--:--"; const h = Math.floor(seg / 3600), m = Math.floor(seg % 3600 / 60), s = Math.floor(seg % 60);
+  return h ? `${h}:${String(m).padStart(2, "0")}h` : `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`; }
+const DIAS = ["Domingo", "Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado"];
+const MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
 
 let estado = null, planoAtual = null, telaAtual = "inicio", falhas = 0;
 
-/* ================= navegação entre telas ================= */
-document.querySelectorAll(".app").forEach(a => a.onclick = () => abrir(a.dataset.app));
+/* ================= navegação ================= */
+document.querySelectorAll("#trilho button").forEach(b => b.onclick = () => abrir(b.dataset.app));
 function abrir(nome) {
   telaAtual = nome;
+  document.querySelectorAll("#trilho button").forEach(b => b.classList.toggle("ativo", b.dataset.app === nome));
   document.querySelectorAll(".tela").forEach(t => t.classList.toggle("ativa", t.id === "t-" + nome));
-  if (nome === "mapa") { iniciarMapa(); setTimeout(() => mapa && mapa.invalidateSize(), 60); }
+  if (nome === "mapa" || nome === "plano") colocarMapa(nome === "mapa" ? "slotMapa" : "slotPlano");
   if (nome === "plano") carregarPlano(false);
   if (nome === "clima") carregarClima();
   if (nome === "checklists") desenharChecklist();
   if (nome === "calc" && estado && !$("dAtual").value) usarDadosAtuais();
   if (estado) desenhar(estado);
 }
+function modoDivisao(m) { $("dividido").className = "dividido " + m; guardar("divisao", m); setTimeout(() => mapa && mapa.invalidateSize(), 60); }
+modoDivisao(ler("divisao", ""));
 
 /* ================= comandos ================= */
 function aviso(t) { const a = $("aviso"); a.textContent = t; a.classList.add("ativo"); clearTimeout(a._t);
   a._t = setTimeout(() => a.classList.remove("ativo"), 1800); }
 async function comando(acao) {
   if (acao === "play_pause") $("play").textContent = "…";
-  try { const r = await fetch("/api/comando", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ acao }) }); aviso((await r.json()).mensagem || "Enviado"); }
-  catch (e) { aviso("Falha ao enviar o comando"); }
+  try { const r = await fetch("/api/comando", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ acao }) });
+    aviso((await r.json()).mensagem || "Enviado"); } catch (e) { aviso("Falha ao enviar o comando"); }
 }
 
 /* ================= mapa ================= */
-let mapa = null, aviaoMarca, rastro, linhaWp, wpMarca, destMarca, rotaLinha, seguir = true, ultimoPonto = null;
+let mapa = null, fundo = null, fundoIdx = +ler("fundo", "0"), aviaoMarca, rastro, linhaWp, wpMarca, destMarca, rotaLinha, fixosCamada,
+    seguir = true, ultimoPonto = null;
+const FUNDOS = [
+  ["https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", "&copy; OpenStreetMap &copy; CARTO"],
+  ["https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", "&copy; OpenStreetMap &copy; CARTO"],
+  ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", "Imagens &copy; Esri"],
+];
+function colocarMapa(slot) {
+  $(slot).appendChild($("mapaCaixa"));
+  $("mapaCaixa").style.display = "block";
+  if (!mapa) iniciarMapa();
+  setTimeout(() => mapa && mapa.invalidateSize(), 60);
+}
 function iniciarMapa() {
-  if (mapa) return;
-  if (typeof L === "undefined") { $("mapa").innerHTML = '<div style="padding:90px 24px;color:#8d9aa8">Mapa indisponível: o tablet precisa de internet para baixar o mapa.</div>'; $("seguir").style.display = "none"; return; }
+  if (typeof L === "undefined") {
+    $("mapa").innerHTML = '<div class="escala-nada">Mapa indisponível: o tablet precisa de internet para baixar o mapa.</div>'; return; }
   mapa = L.map("mapa", { zoomControl: false }).setView([-15.8, -47.9], 6);
-  L.control.zoom({ position: "bottomleft" }).addTo(mapa);
-  L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", { maxZoom: 18, attribution: "&copy; OpenStreetMap &copy; CARTO" }).addTo(mapa);
-  rotaLinha = L.polyline([], { color: "#d65bf0", weight: 3, opacity: .6 }).addTo(mapa);
-  rastro = L.polyline([], { color: "#4a8fe7", weight: 3, opacity: .9 }).addTo(mapa);
-  linhaWp = L.polyline([], { color: "#d65bf0", weight: 3, dashArray: "8 6" }).addTo(mapa);
-  mapa.on("dragstart", () => { seguir = false; botaoSeguir(); });
+  L.control.zoom({ position: "bottomright" }).addTo(mapa);
+  L.control.scale({ position: "bottomleft", imperial: true, metric: false }).addTo(mapa);
+  aplicarFundo();
+  rotaLinha = L.polyline([], { color: "#ff5fd2", weight: 4, opacity: .85 }).addTo(mapa);
+  fixosCamada = L.layerGroup().addTo(mapa);
+  rastro = L.polyline([], { color: "#4aa8ff", weight: 3, opacity: .9 }).addTo(mapa);
+  linhaWp = L.polyline([], { color: "#ff5fd2", weight: 2, dashArray: "6 6" }).addTo(mapa);
+  mapa.on("dragstart", () => { seguir = false; $("btSeguir").classList.remove("on"); });
   desenharRota();
 }
-function iconeAviao(p) { return L.divIcon({ className: "", iconSize: [36, 36], iconAnchor: [18, 18],
-  html: `<svg width="36" height="36" viewBox="0 0 24 24" style="transform:rotate(${p}deg)"><path d="M12 2c.8 0 1.3.9 1.3 2.2v5.3l7.7 4.3v2l-7.7-2.2v4.3l2.2 1.6V21L12 20l-3.5 1v-1.5l2.2-1.6v-4.3L3 15.8v-2l7.7-4.3V4.2C10.7 2.9 11.2 2 12 2z" fill="#ffd54f" stroke="#000" stroke-width=".6"/></svg>` }); }
-function alternarSeguir() { seguir = !seguir; botaoSeguir(); }
-function botaoSeguir() { $("seguir").textContent = seguir ? "Seguindo o avião" : "Seguir avião"; $("seguir").classList.toggle("off", !seguir); }
+function aplicarFundo() { if (!mapa) return; if (fundo) mapa.removeLayer(fundo);
+  const [u, a] = FUNDOS[fundoIdx % FUNDOS.length]; fundo = L.tileLayer(u, { maxZoom: 18, attribution: a }).addTo(mapa); fundo.bringToBack(); }
+function trocarFundo() { fundoIdx = (fundoIdx + 1) % FUNDOS.length; guardar("fundo", fundoIdx); aplicarFundo(); }
+function alternarSeguir() { seguir = !seguir; $("btSeguir").classList.toggle("on", seguir); if (seguir && estado) atualizarMapa(estado, true); }
+function verRotaInteira() { if (!mapa || !rotaLinha || !rotaLinha.getLatLngs().length) return aviso("Carregue um plano do SimBrief");
+  seguir = false; $("btSeguir").classList.remove("on"); mapa.fitBounds(rotaLinha.getBounds(), { padding: [30, 30] }); }
+function iconeAviao(p) { return L.divIcon({ className: "", iconSize: [38, 38], iconAnchor: [19, 19],
+  html: `<svg width="38" height="38" viewBox="0 0 24 24" style="transform:rotate(${p}deg)"><circle cx="12" cy="12" r="11.5" fill="rgba(43,179,163,.9)"/><path d="M12 4.2c.5 0 .8.5.8 1.4v3.4l5 2.8v1.3l-5-1.4v2.8l1.4 1v1L12 16l-2.2.5v-1l1.4-1v-2.8l-5 1.4v-1.3l5-2.8V5.6c0-.9.3-1.4.8-1.4z" fill="#fff"/></svg>` }); }
 function desenharRota() {
   if (!mapa || !planoAtual) return;
-  const pts = planoAtual.fixos.filter(f => num(f.lat)).map(f => [f.lat, f.lon]);
-  if (num(planoAtual.origem_lat)) pts.unshift([planoAtual.origem_lat, planoAtual.origem_lon]);
+  const pts = [];
+  if (num(planoAtual.origem_lat)) pts.push([planoAtual.origem_lat, planoAtual.origem_lon]);
+  planoAtual.fixos.forEach(f => { if (num(f.lat)) pts.push([f.lat, f.lon]); });
   rotaLinha.setLatLngs(pts);
+  fixosCamada.clearLayers();
+  planoAtual.fixos.forEach(f => { if (!num(f.lat)) return;
+    L.circleMarker([f.lat, f.lon], { radius: 4, color: "#fff", weight: 1, fillColor: "#ff5fd2", fillOpacity: 1 })
+      .bindTooltip(f.ident || "", { permanent: true, direction: "right", className: "", offset: [6, 0] }).addTo(fixosCamada); });
 }
-function atualizarMapa(s) {
+function atualizarMapa(s, forcar) {
   if (!mapa || !num(s.lat)) return;
   const p = [s.lat, s.lon];
-  if (!aviaoMarca) { aviaoMarca = L.marker(p, { icon: iconeAviao(s.proa || 0) }).addTo(mapa); mapa.setView(p, 10); }
+  if (!aviaoMarca) { aviaoMarca = L.marker(p, { icon: iconeAviao(s.proa || 0), zIndexOffset: 1000 }).addTo(mapa); mapa.setView(p, 10); }
   else { aviaoMarca.setLatLng(p); aviaoMarca.setIcon(iconeAviao(s.proa || 0)); }
   if (!ultimoPonto || mapa.distance(ultimoPonto, p) > 150) { rastro.addLatLng(p); ultimoPonto = p; }
   if (num(s.wp_lat)) { const w = [s.wp_lat, s.wp_lon]; linhaWp.setLatLngs([p, w]);
-    if (!wpMarca) wpMarca = L.circleMarker(w, { radius: 7, color: "#d65bf0", fillOpacity: .85 }).addTo(mapa);
-    wpMarca.setLatLng(w).bindTooltip(s.wp_id || "WP"); }
+    if (!wpMarca) wpMarca = L.circleMarker(w, { radius: 8, color: "#ff5fd2", weight: 3, fillOpacity: .2 }).addTo(mapa);
+    wpMarca.setLatLng(w); }
   if (num(s.dest_lat)) { const d = [s.dest_lat, s.dest_lon];
-    if (!destMarca) destMarca = L.circleMarker(d, { radius: 9, color: "#f05a5a", fillOpacity: .9 }).addTo(mapa);
+    if (!destMarca) destMarca = L.circleMarker(d, { radius: 9, color: "#ef6461", weight: 3, fillOpacity: .4 }).addTo(mapa);
     destMarca.setLatLng(d).bindTooltip(s.destino || "Destino"); }
-  if (seguir && telaAtual === "mapa") mapa.panTo(p, { animate: true, duration: .4 });
+  if (seguir && (forcar || telaAtual === "mapa" || telaAtual === "plano")) mapa.panTo(p, { animate: true, duration: .4 });
 }
 
 /* ================= plano de voo ================= */
@@ -467,39 +513,59 @@ function mostrarPlano(j) {
   if (j.usuario && document.activeElement !== $("sbUsuario")) $("sbUsuario").value = j.usuario;
   $("planoErro").textContent = j.erro || "";
   planoAtual = j.plano; desenharRota(); desenharPlano();
+  $("trDestino").textContent = planoAtual ? planoAtual.destino || "" : "";
+}
+function fasesDoPlano(p) {
+  // separa os fixos em: subida/rota (até o TOD) e chegada (do TOD em diante); o último fixo é o destino
+  const fixos = p.fixos.map((f, i) => ({ ...f, i }));
+  const tod = fixos.findIndex(f => (f.ident || "").toUpperCase() === "TOD");
+  const ultimo = fixos.length - 1;
+  const ehDestino = f => f.i === ultimo && (f.tipo === "apt" || (f.ident || "").toUpperCase() === (p.destino || "").toUpperCase());
+  const emRota = fixos.filter(f => (tod < 0 ? true : f.i < tod) && !ehDestino(f));
+  const chegada = tod < 0 ? [] : fixos.filter(f => f.i >= tod && !ehDestino(f));
+  const destino = fixos.filter(ehDestino);
+  return { emRota, chegada, destino };
+}
+function linhaFixo(f, idx, s) {
+  const cls = idx === null || idx === undefined ? "" : (f.i < idx ? "passado" : (f.i === idx ? "proximo" : ""));
+  // tempo até o fixo, pela velocidade atual: (falta agora - falta no fixo) / GS
+  let ete = null;
+  if (s && num(s.dist) && num(s.gs) && s.gs > 30 && num(f.restante_nm) && (idx === null || f.i >= idx))
+    ete = Math.max(0, (s.dist - f.restante_nm) / s.gs * 3600);
+  return `<div class="fixo ${cls}"><span class="id"><span class="tri"></span>${esc(f.ident)}</span>
+    <span>${mmss(ete)}</span><span class="alt">${fmt(f.alt, 0)}</span><span>${fmt(f.rumo, 0, "°")}</span>
+    <span>${fmt(f.perna_nm, 0)}</span><span>${fmt(f.restante_nm, 0)}</span></div>`;
 }
 function desenharPlano() {
   const p = planoAtual;
-  if (!p) { $("planoConteudo").innerHTML = ""; return; }
-  const idx = estado ? estado.plano_indice : null;
-  const falta = estado && num(estado.dist) ? estado.dist : null;
-  const pct = num(falta) && num(p.distancia_nm) && p.distancia_nm > 0 ? Math.max(0, Math.min(100, 100 - falta / p.distancia_nm * 100)) : 0;
-  const linhas = p.fixos.map((f, i) => {
-    const cls = idx === null || idx === undefined ? "" : (i < idx ? "passado" : (i === idx ? "proximo" : ""));
-    return `<tr class="${cls}"><td>${esc(f.ident)}</td><td>${esc(f.via || "")}</td><td class="n">${fmt(f.alt, 0)}</td>
-      <td class="n">${fmt(f.rumo, 0, "°")}</td><td class="n">${fmt(f.perna_nm, 0)}</td><td class="n">${fmt(f.restante_nm, 0)}</td>
-      <td class="n">${duracao(f.tempo_total_s)}</td></tr>`; }).join("");
+  if (!p) { $("planoConteudo").innerHTML = `<div class="cartao" style="margin-top:8px"><h3>Sem plano carregado</h3>
+    <div class="dica">Digite seu usuário do SimBrief (o Navigraph Alias) acima e toque em <b>Carregar</b>.
+    O último plano gerado no SimBrief aparece aqui, com a rota no mapa.</div></div>`; return; }
+  const s = estado, idx = s ? s.plano_indice : null;
+  const { emRota, chegada, destino } = fasesDoPlano(p);
+  const falta = s && num(s.dist) ? s.dist : null;
+  const cab = `<div class="cabfix"><span>Ponto</span><span>Tempo</span><span>Alt (ft)</span><span>Rumo</span><span>Perna</span><span>Falta NM</span></div>`;
   $("planoConteudo").innerHTML = `
-    <div class="grade" style="margin-bottom:12px">
-      <div class="cartao"><h3>${esc(p.voo || "Rota")}</h3>
-        <div class="rota-grande">${esc(p.origem)} → ${esc(p.destino)}</div>
-        <div class="dica">${esc(p.origem_nome)} → ${esc(p.destino_nome)}${p.alternado ? " · alternado " + esc(p.alternado) : ""}</div>
-        <div class="progresso"><div style="width:${pct}%"></div></div>
-        <div class="dica">${num(falta) ? falta.toFixed(0) + " NM restantes de " + fmt(p.distancia_nm, 0) : ""}</div>
-        <div class="linha"><span>Aeronave</span><span>${esc(p.aeronave)}</span></div>
-        <div class="linha"><span>Nível inicial</span><span>${num(p.nivel) ? "FL" + String(Math.round(p.nivel / 100)).padStart(3, "0") : "---"}</span></div>
-        <div class="linha"><span>Tempo de voo</span><span>${duracao(p.tempo_voo_s)}</span></div></div>
-      <div class="cartao"><h3>Combustível e pesos (${esc(p.unidade)})</h3>
-        <div class="linha"><span>Rampa</span><span>${fmt(p.comb_rampa)}</span></div>
-        <div class="linha"><span>Decolagem</span><span>${fmt(p.comb_decolagem)}</span></div>
-        <div class="linha"><span>No pouso</span><span>${fmt(p.comb_pouso)}</span></div>
-        <div class="linha"><span>Reserva</span><span>${fmt(p.comb_reserva)}</span></div>
-        <div class="linha"><span>ZFW / TOW / LW</span><span>${fmt(p.zfw)} / ${fmt(p.tow)} / ${fmt(p.lw)}</span></div>
-        <div class="linha"><span>Passageiros / carga</span><span>${fmt(p.pax)} / ${fmt(p.carga)}</span></div></div>
+    <div class="fase" style="--cor:var(--f-partida)">
+      <div class="titulo">Partida</div>
+      <div class="cartao" style="padding:10px 12px;margin-bottom:4px"><b style="font-size:18px">${esc(p.origem)}</b>
+        <span class="dica"> ${esc(p.origem_nome)}</span>
+        <div class="dica" style="margin-top:4px">${esc(p.voo || "")} · ${esc(p.aeronave || "")} · ${num(p.nivel) ? "FL" + String(Math.round(p.nivel / 100)).padStart(3, "0") : ""} · ${fmt(p.distancia_nm, 0, " NM")} · ${duracao(p.tempo_voo_s)}</div></div>
     </div>
-    <div class="cartao" style="margin-bottom:12px"><h3>Rota</h3><div class="mono">${esc(p.rota)}</div></div>
-    <div class="cartao"><h3>Navlog</h3><table class="fixos"><thead><tr><th>Fixo</th><th>Via</th><th class="n">Alt</th><th class="n">Rumo</th>
-      <th class="n">Perna</th><th class="n">Falta</th><th class="n">Tempo</th></tr></thead><tbody>${linhas}</tbody></table></div>`;
+    <div class="fase" style="--cor:var(--f-rota)">
+      <div class="titulo">Em rota <span class="dica">· ${num(falta) ? falta.toFixed(0) + " NM restantes" : ""}</span></div>
+      <div class="mono" style="margin:0 0 8px">${esc(p.rota)}</div>
+      ${cab}${emRota.map(f => linhaFixo(f, idx, s)).join("")}
+    </div>
+    ${chegada.length ? `<div class="fase" style="--cor:var(--f-chegada)"><div class="titulo">Descida e chegada</div>
+      ${chegada.map(f => linhaFixo(f, idx, s)).join("")}</div>` : ""}
+    <div class="fase" style="--cor:var(--f-destino)">
+      <div class="titulo">Destino</div>
+      ${destino.map(f => linhaFixo(f, idx, s)).join("")}
+      <div class="cartao" style="padding:10px 12px"><b style="font-size:18px">${esc(p.destino)}</b><span class="dica"> ${esc(p.destino_nome)}</span>
+        ${p.alternado ? `<div class="dica" style="margin-top:4px">Alternado: <b>${esc(p.alternado)}</b></div>` : ""}
+        <div class="dica" style="margin-top:4px">Combustível (${esc(p.unidade)}): rampa ${fmt(p.comb_rampa)} · pouso ${fmt(p.comb_pouso)} · reserva ${fmt(p.comb_reserva)}</div></div>
+    </div>`;
 }
 
 /* ================= clima ================= */
@@ -513,10 +579,10 @@ async function carregarClima() {
     const papel = {}; if (planoAtual) { papel[planoAtual.origem] = "Origem"; papel[planoAtual.destino] = "Destino"; if (planoAtual.alternado) papel[planoAtual.alternado] = "Alternado"; }
     $("climaEstacoes").innerHTML = (j.estacoes || []).map(s => `<div class="cartao">
       <h3>${papel[s.icao] || "Aeroporto"} · ${esc(s.icao)}${s.categoria ? `<span class="cat ${esc(s.categoria)}">${esc(s.categoria)}</span>` : ""}</h3>
-      <div class="linha"><span>Vento</span><span>${esc(s.vento || "---")}</span></div>
-      <div class="linha"><span>Temperatura</span><span>${fmt(s.temp, 0, " °C")}</span></div>
-      <div class="linha"><span>QNH</span><span>${fmt(s.qnh, 0, " hPa")}</span></div>
-      <div class="linha"><span>Visibilidade</span><span>${esc(s.visib ?? "---")}</span></div>
+      <div class="linhad"><span>Vento</span><span>${esc(s.vento || "---")}</span></div>
+      <div class="linhad"><span>Temperatura</span><span>${fmt(s.temp, 0, " °C")}</span></div>
+      <div class="linhad"><span>QNH</span><span>${fmt(s.qnh, 0, " hPa")}</span></div>
+      <div class="linhad"><span>Visibilidade</span><span>${esc(s.visib ?? "---")}</span></div>
       <div class="mono">${esc(s.metar || "sem METAR")}</div>${s.taf ? `<div class="mono">${esc(s.taf)}</div>` : ""}</div>`).join("");
   } catch (e) { $("climaErro").textContent = "Falha ao falar com o PC."; }
   climaOcupado = false;
@@ -570,8 +636,7 @@ function feitos() { try { return JSON.parse(ler("ck_feitos", "{}")); } catch (e)
 function desenharChecklist() {
   const listas = listasChecklist(); if (ckLista >= listas.length) ckLista = 0;
   const f = feitos();
-  $("ckAbas").innerHTML = listas.map((l, i) => {
-    const total = l.itens.length, ok = l.itens.filter((_, j) => f[i + ":" + j]).length;
+  $("ckAbas").innerHTML = listas.map((l, i) => { const total = l.itens.length, ok = l.itens.filter((_, j) => f[i + ":" + j]).length;
     return `<button class="${i === ckLista ? "ativa" : ""}" onclick="ckLista=${i};desenharChecklist()">${esc(l.nome)} ${ok === total && total ? "✓" : `${ok}/${total}`}</button>`; }).join("");
   const lista = listas[ckLista] || { itens: [] };
   $("ckItens").innerHTML = lista.itens.map((it, j) => `<div class="item ${f[ckLista + ":" + j] ? "feito" : ""}" onclick="marcar(${j})">
@@ -628,12 +693,17 @@ function carimbar() {
 /* ================= estado ao vivo ================= */
 function barra(id, v, ok, ruim) { const el = $(id); if (!num(v)) { el.style.width = "0"; return; }
   el.style.width = Math.min(100, v / ruim * 100) + "%"; el.style.background = v < ok ? "#4fd06b" : (v > ruim ? "#f05a5a" : "#e9c46a"); }
+function dataUtc(f) {
+  const agora = new Date();
+  const d = `${DIAS[agora.getUTCDay()]}, ${agora.getUTCDate()} ${MESES[agora.getUTCMonth()]} ${agora.getUTCFullYear()}`;
+  return d + " " + (f.hora_zulu || `${String(agora.getUTCHours()).padStart(2, "0")}:${String(agora.getUTCMinutes()).padStart(2, "0")}`) + " UTC";
+}
 
 function desenhar(s) {
   estado = s; const f = s.efb || {};
-  $("stHora").textContent = (f.hora_local || "--:--") + (f.hora_zulu ? "  ·  " + f.hora_zulu + "Z" : "");
-  $("stAviao").textContent = s.aviao || "Flight Bag";
-  $("stTaxa").textContent = s.taxa ? "SIM " + s.taxa + "x" : "";
+  $("tpTaxa").textContent = s.taxa ? "SIM " + s.taxa + "x" : "SIM --";
+  $("tpAviao").textContent = s.aviao || "Flight Bag";
+  $("tpData").textContent = dataUtc(f);
   const play = $("play");
   if (s.pausado) { play.textContent = "▶  ACELERAR"; play.className = "play acelerar"; }
   else { play.textContent = "❚❚  PAUSAR"; play.className = "play pausar"; }
@@ -643,26 +713,35 @@ function desenhar(s) {
     caixa.className = "caixa" + (s.dist <= s.dist_menu ? " chegou" : (s.dist <= s.dist_menu * 1.5 ? " perto" : "")); }
   else { $("distValor").textContent = "--- NM"; caixa.className = "caixa"; }
   $("taxaValor").textContent = s.taxa ? s.taxa + "x" : "--";
+  if (!planoAtual) $("trDestino").textContent = s.destino || "";
 
+  const ete = num(s.dist) && num(s.gs) && s.gs > 30 ? s.dist / s.gs * 3600 : null;
   if (telaAtual === "inicio") {
     $("inHora").textContent = f.hora_local || "--:--";
-    $("inData").textContent = f.hora_zulu ? "hora local no simulador · " + f.hora_zulu + "Z" : "hora local no simulador";
-    const p = [];
-    if (planoAtual) p.push(`${esc(planoAtual.origem)} → ${esc(planoAtual.destino)}`);
-    if (num(s.dist)) p.push(`${s.dist.toFixed(0)} NM restantes`);
-    if (num(s.gs) && s.gs > 30 && num(s.dist)) p.push("chega em " + duracao(s.dist / s.gs * 3600));
-    if (f.vento) p.push("vento " + esc(f.vento));
-    p.push(`<span class="${{ estavel: "ok", instavel: "ruim" }[s.situacao_tipo] || "meio"}">${esc(s.situacao)}</span>`);
-    $("inResumo").innerHTML = p.map(x => `<div class="pilula">${x}</div>`).join("");
+    $("inData").textContent = "hora local no simulador" + (f.hora_zulu ? " · " + f.hora_zulu + "Z" : "");
+    $("inRota").textContent = planoAtual ? `${planoAtual.origem} → ${planoAtual.destino}` : (s.destino ? "→ " + s.destino : "Sem plano");
+    $("inRotaNomes").textContent = planoAtual ? `${planoAtual.origem_nome || ""} → ${planoAtual.destino_nome || ""}` : "carregue um plano do SimBrief no app Rota";
+    $("inProg").style.width = planoAtual && num(s.dist) && planoAtual.distancia_nm ? Math.max(0, Math.min(100, 100 - s.dist / planoAtual.distancia_nm * 100)) + "%" : "0";
+    $("inWp").textContent = s.wp_id || "---";
+    $("inWpInfo").textContent = s.wp_id ? fmt(s.wp_dist, 1, " NM") + " · " + duracao(s.wp_tempo) : "";
+    $("inEta").textContent = duracao(ete);
+    $("inEtaInfo").textContent = num(s.dist) ? s.dist.toFixed(0) + " NM · " + (s.taxa ? duracao(ete / s.taxa) + " reais em " + s.taxa + "x" : "") : "";
+    $("inVento").textContent = f.vento || "---";
+    $("inTemp").textContent = num(f.temp) ? f.temp.toFixed(0) + " °C · " + fmt(f.pressao, 0, " hPa") : "";
+    $("inSit").textContent = { estavel: "Estável", instavel: "Instável", pausado: "Pausado" }[s.situacao_tipo] || "Intermediária";
+    $("inSit").className = "gr " + ({ estavel: "ok", instavel: "ruim" }[s.situacao_tipo] || "md");
+    $("inSitInfo").textContent = s.situacao_tipo === "instavel" ? s.situacao : (s.falta || []).slice(0, 2).join(" · ");
   }
-  if (telaAtual === "mapa") {
+  if (telaAtual === "mapa" || telaAtual === "plano") {
     $("mGs").textContent = fmt(s.gs, 0, " kt"); $("mAlt").textContent = fmt(s.alt, 0, " ft");
     $("mTrk").textContent = fmt(s.trilha, 0, "°"); $("mWp").textContent = s.wp_id || "---";
     $("mWpDist").textContent = fmt(s.wp_dist, 1, " NM"); $("mWpEte").textContent = duracao(s.wp_tempo);
-    $("mVento").textContent = f.vento || "---";
   }
   atualizarMapa(s);
-  if (telaAtual === "plano" && planoAtual && s.plano_indice !== desenhar._idx) { desenhar._idx = s.plano_indice; desenharPlano(); }
+  if (telaAtual === "plano" && planoAtual) {
+    const chave = s.plano_indice + ":" + Math.round((s.dist || 0) * 2);
+    if (chave !== desenhar._chave) { desenhar._chave = chave; const y = $("planoLista").scrollTop; desenharPlano(); $("planoLista").scrollTop = y; }
+  }
   if (telaAtual === "clima") {
     $("cVento").textContent = f.vento || "---"; $("cTemp").textContent = fmt(f.temp, 0, " °C");
     $("cPressao").textContent = fmt(f.pressao, 0, " hPa");
@@ -678,13 +757,12 @@ function desenhar(s) {
     $("aCombPouso").textContent = planoAtual ? fmt(planoAtual.comb_pouso, 0, " " + planoAtual.unidade) : "---";
     $("aCom1").textContent = fmt(f.com1, 3); $("aNav1").textContent = fmt(f.nav1, 2);
     $("aHoraLocal").textContent = f.hora_local || "---"; $("aHoraZulu").textContent = f.hora_zulu ? f.hora_zulu + "Z" : "---";
-    const ete = num(s.dist) && num(s.gs) && s.gs > 30 ? s.dist / s.gs * 3600 : null;
     $("aEte").textContent = duracao(ete); $("aEteReal").textContent = num(ete) && s.taxa ? duracao(ete / s.taxa) + " em " + s.taxa + "x" : "---";
   }
   if (telaAtual === "calc") $("dDest").textContent = num(s.dist) ? s.dist.toFixed(1) + " NM" : "---";
   if (telaAtual === "piloto") {
     const sit = $("situacao"); sit.textContent = s.situacao;
-    sit.className = "gr " + ({ estavel: "ok", instavel: "ruim", pausado: "meio" }[s.situacao_tipo] || "meio");
+    sit.className = "gr " + ({ estavel: "ok", instavel: "ruim", pausado: "md" }[s.situacao_tipo] || "md");
     $("falta").innerHTML = (s.falta || []).map(x => "• " + esc(x)).join("<br>");
     $("vBank").textContent = fmt(s.var_bank, 2) + " / pico " + fmt(s.pico_bank, 2) + " °/s";
     $("vPitch").textContent = fmt(s.var_pitch, 2) + " / pico " + fmt(s.pico_pitch, 2) + " °/s";
@@ -696,20 +774,16 @@ function desenhar(s) {
     $("proa").textContent = fmt(s.proa, 0, "°") + " / " + fmt(s.trilha, 0, "°");
     $("wp").textContent = s.wp_id ? s.wp_id + " " + fmt(s.wp_dist, 1, " NM") : "---";
     $("modoHdg").textContent = s.modo_hdg;
-    $("eventos").innerHTML = (s.eventos || []).slice().reverse().map(e => `<div><span class="hora">${esc(e.hora)}</span><span class="${e.cor}">${esc(e.texto)}</span></div>`).join("");
+    $("eventos").innerHTML = (s.eventos || []).slice().reverse().map(e => `<div><span class="hora">${esc(e.hora)}</span><span class="${e.cor === "meio" ? "md" : e.cor}">${esc(e.texto)}</span></div>`).join("");
   }
 }
 
 async function atualizar() {
   try {
     const s = await (await fetch("/api/estado", { cache: "no-store" })).json();
-    falhas = 0; $("desconectado").classList.remove("ativo");
-    $("stPonto").classList.add("on"); $("stConexao").textContent = "conectado";
+    falhas = 0; $("desconectado").classList.remove("ativo"); $("tpPonto").classList.add("on");
     desenhar(s);
-  } catch (e) {
-    $("stPonto").classList.remove("on"); $("stConexao").textContent = "sem conexão";
-    if (++falhas >= 4) $("desconectado").classList.add("ativo");
-  }
+  } catch (e) { $("tpPonto").classList.remove("on"); if (++falhas >= 4) $("desconectado").classList.add("ativo"); }
   setTimeout(atualizar, 500);
 }
 
