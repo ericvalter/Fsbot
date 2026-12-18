@@ -514,14 +514,16 @@ async function comando(acao) {
 }
 
 /* ================= mapa ================= */
+if (ler("fundoVersao", "") !== "2") { guardar("fundo", 0); guardar("fundoVersao", "2"); }
 let mapa = null, fundo = null, fundoIdx = +ler("fundo", "0"), aviaoMarca, rastro, linhaWp, wpMarca, destMarca, rotaLinha, fixosCamada,
     seguir = true, ultimoPonto = null;
 /* fundos sem chave primeiro; os da CARTO só entram com a chave gratuita (carto.com/basemaps/apikey) */
 let cartoChave = "";
 const FUNDOS_LIVRES = [
-  ["https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", "&copy; Esri", 16, "Escuro"],
-  ["https://tile.openstreetmap.org/{z}/{x}/{y}.png", "&copy; OpenStreetMap", 19, "Ruas"],
+  ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}", "&copy; Esri", 18, "Topográfico (colorido)"],
+  ["https://tile.openstreetmap.org/{z}/{x}/{y}.png", "&copy; OpenStreetMap", 19, "Ruas (colorido)"],
   ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", "Imagens &copy; Esri", 18, "Satélite"],
+  ["https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", "&copy; Esri", 16, "Escuro"],
 ];
 function fundos() {
   if (!cartoChave) return FUNDOS_LIVRES;
