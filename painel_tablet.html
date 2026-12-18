@@ -249,9 +249,12 @@
       <section class="tela" id="t-plano">
         <div class="cab">
           <h1>Rota</h1>
-          <div class="sb"><input type="text" id="sbUsuario" placeholder="Usuário ou Pilot ID do SimBrief" autocomplete="off">
+          <div class="abas-lista" id="fontePlano" style="margin:0">
+            <button data-fonte="simbrief" onclick="escolherFonte('simbrief')">SimBrief</button>
+            <button data-fonte="sim" onclick="escolherFonte('sim')">Simulador (GPS)</button></div>
+          <div class="sb" id="sbCaixa"><input type="text" id="sbUsuario" placeholder="Usuário ou Pilot ID do SimBrief" autocomplete="off">
             <button class="botao ac" onclick="salvarSimbrief()">Carregar</button></div>
-          <button class="botao ic" title="Recarregar" onclick="carregarPlano(true)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
+          <button class="botao ic" id="sbRecarregar" title="Recarregar" onclick="carregarPlano(true)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
         </div>
         <div class="dividido" id="dividido">
           <div class="lista" id="planoLista"><div class="erro" id="planoErro"></div><div id="planoConteudo"></div></div>
@@ -478,6 +481,7 @@ function mmss(seg) { if (!num(seg) || seg < 0) return "--:--"; const h = Math.fl
 const DIAS = ["Domingo", "Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado"];
 const MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
 
+let planoSimbrief = null, fontePlano = ler("fontePlano", "simbrief");
 let estado = null, planoAtual = null, telaAtual = "inicio", falhas = 0;
 
 /* ================= navegação ================= */
@@ -533,6 +537,7 @@ function iniciarMapa() {
   fixosCamada = L.layerGroup().addTo(mapa);
   rastro = L.polyline([], { color: "#4aa8ff", weight: 3, opacity: .9 }).addTo(mapa);
   linhaWp = L.polyline([], { color: "#ff5fd2", weight: 2, dashArray: "6 6" }).addTo(mapa);
+  gpsCamada = L.layerGroup().addTo(mapa);
   mapa.on("dragstart", () => { seguir = false; $("btSeguir").classList.remove("on"); });
   espCamada = L.layerGroup().addTo(mapa);
   mapa.on("moveend", () => { if (espLigado) carregarEspacos(); });
@@ -619,12 +624,17 @@ async function carregarNavaids() {
 }
 function trocarFundo() { fundoIdx = (fundoIdx + 1) % FUNDOS.length; guardar("fundo", fundoIdx); aplicarFundo(); }
 function alternarSeguir() { seguir = !seguir; $("btSeguir").classList.toggle("on", seguir); if (seguir && estado) atualizarMapa(estado, true); }
-function verRotaInteira() { if (!mapa || !rotaLinha || !rotaLinha.getLatLngs().length) return aviso("Carregue um plano do SimBrief");
+function verRotaInteira() {
+  if (mapa && fontePlano === "sim") { const pts = pontosGps(estado).map(x => x[0]); if (estado && num(estado.lat)) pts.push([estado.lat, estado.lon]);
+    if (pts.length < 2) return aviso("O GPS do avião ainda não tem rota");
+    seguir = false; $("btSeguir").classList.remove("on"); return mapa.fitBounds(L.latLngBounds(pts), { padding: [30, 30] }); }
+  if (!mapa || !rotaLinha || !rotaLinha.getLatLngs().length) return aviso("Carregue um plano do SimBrief");
   seguir = false; $("btSeguir").classList.remove("on"); mapa.fitBounds(rotaLinha.getBounds(), { padding: [30, 30] }); }
 function iconeAviao(p) { return L.divIcon({ className: "", iconSize: [38, 38], iconAnchor: [19, 19],
   html: `<svg width="38" height="38" viewBox="0 0 24 24" style="transform:rotate(${p}deg)"><circle cx="12" cy="12" r="11.5" fill="rgba(43,179,163,.9)"/><path d="M12 4.2c.5 0 .8.5.8 1.4v3.4l5 2.8v1.3l-5-1.4v2.8l1.4 1v1L12 16l-2.2.5v-1l1.4-1v-2.8l-5 1.4v-1.3l5-2.8V5.6c0-.9.3-1.4.8-1.4z" fill="#fff"/></svg>` }); }
 function desenharRota() {
-  if (!mapa || !planoAtual) return;
+  if (!mapa) return;
+  if (!planoAtual) { rotaLinha.setLatLngs([]); fixosCamada.clearLayers(); return; }
   const pts = [];
   if (num(planoAtual.origem_lat)) pts.push([planoAtual.origem_lat, planoAtual.origem_lon]);
   planoAtual.fixos.forEach(f => { if (num(f.lat)) pts.push([f.lat, f.lon]); });
@@ -646,7 +656,28 @@ function atualizarMapa(s, forcar) {
   if (num(s.dest_lat)) { const d = [s.dest_lat, s.dest_lon];
     if (!destMarca) destMarca = L.circleMarker(d, { radius: 9, color: "#ef6461", weight: 3, fillOpacity: .4 }).addTo(mapa);
     destMarca.setLatLng(d).bindTooltip(s.destino || "Destino"); }
+  desenharRotaGps(s);
   if (seguir && (forcar || telaAtual === "mapa" || telaAtual === "plano")) mapa.panTo(p, { animate: true, duration: .4 });
+}
+let gpsCamada = null;
+function pontosGps(s) {
+  const g = s && s.gps; if (!g || !g.ativo) return [];
+  const pts = [];
+  if (num(g.ant_lat)) pts.push([[g.ant_lat, g.ant_lon], g.ant_id, "ant"]);
+  if (num(g.prox_lat)) pts.push([[g.prox_lat, g.prox_lon], g.prox_id, "prox"]);
+  if (num(g.dest_lat) && g.destino !== g.prox_id) pts.push([[g.dest_lat, g.dest_lon], g.destino, "dest"]);
+  return pts;
+}
+function desenharRotaGps(s) {
+  if (!gpsCamada) return;
+  gpsCamada.clearLayers();
+  if (fontePlano !== "sim") return;
+  const pts = pontosGps(s); if (!pts.length) return;
+  const i = pts.findIndex(x => x[2] === "prox");
+  if (i > 0) L.polyline([pts[i - 1][0], pts[i][0]], { color: "#ff5fd2", weight: 4, opacity: .85 }).addTo(gpsCamada);
+  if (i >= 0 && i < pts.length - 1) L.polyline([pts[i][0], pts[pts.length - 1][0]], { color: "#ff5fd2", weight: 3, opacity: .7, dashArray: "10 8" }).addTo(gpsCamada);
+  pts.forEach(([ll, id, tipo]) => L.circleMarker(ll, { radius: 4, color: "#fff", weight: 1, fillColor: tipo === "dest" ? "#ef6461" : "#ff5fd2", fillOpacity: 1 })
+    .bindTooltip(id || "", { permanent: true, direction: "right", offset: [6, 0] }).addTo(gpsCamada));
 }
 
 /* ================= plano de voo ================= */
@@ -663,8 +694,36 @@ async function salvarSimbrief() {
 function mostrarPlano(j) {
   if (j.usuario && document.activeElement !== $("sbUsuario")) $("sbUsuario").value = j.usuario;
   $("planoErro").textContent = j.erro || "";
-  planoAtual = j.plano; desenharRota(); desenharPlano();
-  $("trDestino").textContent = planoAtual ? planoAtual.destino || "" : "";
+  planoSimbrief = j.plano; aplicarFonte();
+}
+/* fonte da rota: plano do SimBrief ou o que o GPS do avião sabe */
+function escolherFonte(f) { fontePlano = f; guardar("fontePlano", f); aplicarFonte(); }
+function aplicarFonte() {
+  planoAtual = fontePlano === "simbrief" ? planoSimbrief : null;
+  document.querySelectorAll("#fontePlano button").forEach(b => b.classList.toggle("ativa", b.dataset.fonte === fontePlano));
+  $("sbCaixa").style.display = $("sbRecarregar").style.display = fontePlano === "simbrief" ? "" : "none";
+  if (fontePlano === "sim") $("planoErro").textContent = "";
+  desenhar._chave = null; desenharRota(); desenharPlano();
+  $("trDestino").textContent = planoAtual ? planoAtual.destino || "" : (estado && estado.destino) || "";
+  if (estado) atualizarMapa(estado);
+}
+function desenharPlanoGps() {
+  const g = estado && estado.gps;
+  if (!g || !g.ativo) { $("planoConteudo").innerHTML = `<div class="cartao" style="margin-top:8px"><h3>Sem rota no GPS do avião</h3>
+    <div class="dica">Monte a rota no mapa mundi do simulador (ou no GPS/FMS do avião). Aqui aparecem o fixo anterior, o próximo e o destino,
+    que é o que o simulador informa para programas externos.</div></div>`; return; }
+  const linha = (cls, id, tempo, alt, rumo, dist, nota) => `<div class="fixo ${cls}"><span class="id"><span class="tri"></span>${esc(id || "---")}</span>
+    <span>${tempo}</span><span class="alt">${alt}</span><span>${rumo}</span><span>${dist}</span><span>${nota}</span></div>`;
+  const prog = num(g.indice) && num(g.total) ? `Fixo ${Math.min(g.indice + 1, g.total)} de ${g.total}` : "";
+  $("planoConteudo").innerHTML = `
+    <div class="cartao" style="margin:6px 0 8px;padding:10px 12px"><h3>Plano do simulador (GPS)</h3>
+      <div class="dica">${g.destino ? "Destino <b>" + esc(g.destino) + "</b>" : "Destino não informado pelo GPS"}${num(g.dist_destino) ? " · faltam " + fmt(g.dist_destino, 0, " NM") : ""}${num(g.ete) && g.ete > 0 ? " · " + duracao(g.ete) : ""}${prog ? " · " + prog : ""}</div></div>
+    <div class="cabfix"><span>Ponto</span><span>Tempo</span><span>Alt (ft)</span><span>Rumo</span><span>Dist NM</span><span></span></div>
+    ${g.ant_id ? linha("passado", g.ant_id, "", "", "", "", "anterior") : ""}
+    ${linha("proximo", g.prox_id, mmss(g.prox_tempo), fmt(g.prox_alt, 0), fmt(g.crs ?? g.brg, 0, "°"), fmt(g.prox_dist, 1), "próximo")}
+    ${g.destino && g.destino !== g.prox_id ? linha("", g.destino, num(g.ete) && g.ete > 0 ? mmss(g.ete) : "", "", "", fmt(g.dist_destino, 0), "destino") : ""}
+    <div class="dica" style="margin-top:10px">O simulador não informa a lista completa de fixos a programas externos.
+    Para a rota inteira, perfil vertical e combustível, use a opção SimBrief.</div>`;
 }
 function fasesDoPlano(p) {
   // separa os fixos em: subida/rota (até o TOD) e chegada (do TOD em diante); o último fixo é o destino
@@ -688,10 +747,12 @@ function linhaFixo(f, idx, s) {
     <span>${fmt(f.perna_nm, 0)}</span><span>${fmt(f.restante_nm, 0)}</span></div>`;
 }
 function desenharPlano() {
+  if (fontePlano === "sim") return desenharPlanoGps();
   const p = planoAtual;
   if (!p) { $("planoConteudo").innerHTML = `<div class="cartao" style="margin-top:8px"><h3>Sem plano carregado</h3>
     <div class="dica">Digite seu usuário do SimBrief (Navigraph Alias) ou o Pilot ID (número, em Account Settings) acima e toque em <b>Carregar</b>.
-    O último plano gerado no SimBrief aparece aqui, com a rota no mapa.</div></div>`; return; }
+    O último plano gerado no SimBrief aparece aqui, com a rota no mapa.</div>
+    <button class="botao" style="margin-top:10px" onclick="escolherFonte('sim')">Usar o plano do simulador (GPS)</button></div>`; return; }
   const s = estado, idx = s ? s.plano_indice : null;
   const { emRota, chegada, destino } = fasesDoPlano(p);
   const falta = s && num(s.dist) ? s.dist : null;
@@ -1096,6 +1157,10 @@ function desenhar(s) {
     $("mWpDist").textContent = fmt(s.wp_dist, 1, " NM"); $("mWpEte").textContent = duracao(s.wp_tempo);
   }
   atualizarMapa(s);
+  if (telaAtual === "plano" && fontePlano === "sim") {
+    const g = s.gps || {}, chave = [g.ant_id, g.prox_id, g.destino, Math.round((g.prox_dist || 0) * 10), Math.round(g.dist_destino || 0)].join(":");
+    if (chave !== desenhar._chave) { desenhar._chave = chave; desenharPlanoGps(); }
+  }
   if (telaAtual === "plano" && planoAtual) {
     const chave = s.plano_indice + ":" + Math.round((s.dist || 0) * 2);
     if (chave !== desenhar._chave) { desenhar._chave = chave; const y = $("planoLista").scrollTop; desenharPlano(); $("planoLista").scrollTop = y; }

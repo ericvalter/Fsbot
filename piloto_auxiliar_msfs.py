@@ -1435,6 +1435,14 @@ LEITURAS_EFB = [
     ("tas", "AIRSPEED_TRUE"),                      # nós
     ("alt_ind", "INDICATED_ALTITUDE"),             # pés
     ("hora_local", "LOCAL_TIME"),                  # s desde meia-noite
+    ("gps_ant_id", "GPS_WP_PREV_ID"),              # plano do GPS do avião (sem SimBrief)
+    ("gps_ant_lat", "GPS_WP_PREV_LAT"),
+    ("gps_ant_lon", "GPS_WP_PREV_LON"),
+    ("gps_prox_lat", "GPS_WP_NEXT_LAT"),
+    ("gps_prox_lon", "GPS_WP_NEXT_LON"),
+    ("gps_prox_alt", "GPS_WP_NEXT_ALT"),           # metros
+    ("gps_indice", "GPS_FLIGHT_PLAN_WP_INDEX"),
+    ("gps_total", "GPS_FLIGHT_PLAN_WP_COUNT"),
     ("hora_zulu", "ZULU_TIME"),
     ("dia_zulu", "ZULU_DAY_OF_MONTH"),
     ("mes_zulu", "ZULU_MONTH_OF_YEAR"),
@@ -1828,6 +1836,7 @@ def estado_para_web(endereco):
     if dest_lat is None and dados_plano:
         dest_lat, dest_lon = dados_plano.get("destino_lat"), dados_plano.get("destino_lon")
     indice = indice_proximo_fixo(d.get("prox_id")) if dados_plano else None
+    gps = plano_do_gps(d, b, lat, lon, wp_lat, wp_lon)
     return {
         "endereco": endereco,
         "aviao": e.get("aviao"),
@@ -1852,6 +1861,7 @@ def estado_para_web(endereco):
         "lat": lat, "lon": lon, "wp_lat": wp_lat, "wp_lon": wp_lon,
         "dest_lat": dest_lat, "dest_lon": dest_lon,
         "plano_indice": indice,
+        "gps": gps,
         "efb": {
             "vento": (f"{b['vento_dir']:.0f}° / {b['vento_vel']:.0f} kt"
                       if isinstance(b.get("vento_dir"), (int, float))
@@ -1876,6 +1886,36 @@ def estado_para_web(endereco):
         "tempo_sim": d.get("tempo_sim"),
         "chao": d.get("chao"),
         "eventos": eventos_para_web(),
+    }
+
+
+def plano_do_gps(d, b, lat, lon, wp_lat, wp_lon):
+    """O que o GPS do avião sabe da rota: fixo anterior, próximo e destino."""
+    ant_lat, ant_lon = posicao_graus(b.get("gps_ant_lat"), b.get("gps_ant_lon"))
+    prox_lat, prox_lon = posicao_graus(b.get("gps_prox_lat"), b.get("gps_prox_lon"))
+    if not (isinstance(prox_lat, (int, float)) and (prox_lat or prox_lon)):
+        prox_lat, prox_lon = wp_lat, wp_lon                 # estimado por rumo e distância
+    if not (isinstance(ant_lat, (int, float)) and (ant_lat or ant_lon)):
+        ant_lat = ant_lon = None
+    destino = d.get("destino_id")
+    dest_lat = dest_lon = None
+    if destino and BASE.pronta:
+        ap = BASE.aeroportos.get(destino.upper())
+        if ap:
+            dest_lat, dest_lon = ap.get("lat"), ap.get("lon")
+    alt = b.get("gps_prox_alt")
+    total = b.get("gps_total")
+    return {
+        "ativo": bool(d.get("prox_id") or destino),
+        "ant_id": texto(b.get("gps_ant_id")), "ant_lat": ant_lat, "ant_lon": ant_lon,
+        "prox_id": d.get("prox_id"), "prox_lat": prox_lat, "prox_lon": prox_lon,
+        "prox_dist": d.get("prox_dist"), "prox_tempo": tempo_ate_wp(d) if d else None,
+        "prox_alt": alt * 3.28084 if isinstance(alt, (int, float)) and alt > 0 else None,
+        "brg": d.get("brg"), "crs": d.get("crs"),
+        "indice": int(b["gps_indice"]) if isinstance(b.get("gps_indice"), (int, float)) else None,
+        "total": int(total) if isinstance(total, (int, float)) and total > 0 else None,
+        "destino": destino, "dest_lat": dest_lat, "dest_lon": dest_lon,
+        "dist_destino": d.get("dist_destino"), "ete": d.get("ete"),
     }
 
 

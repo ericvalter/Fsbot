@@ -30,6 +30,9 @@ Script em Python que se conecta ao MSFS (2020/2024) pelo SimConnect e:
   - **Aeroportos**: pistas (comprimento, piso, vento de cabeça e través em cada
     cabeceira), frequências, elevação e METAR/TAF; base pública OurAirports,
     baixada uma vez na pasta `dados_aeroportos/`
+  - **Rota com ou sem SimBrief**: na tela Rota, escolha entre o plano do SimBrief
+    (rota completa, perfil vertical, combustível) e o do simulador (GPS do avião:
+    fixo anterior, próximo e destino, com distâncias e tempos, também no mapa)
   - **Cartas** (Brasil): ADC, PDC, SID, STAR, IAC, VAC… oficiais do DECEA pela API
     AISWEB. Precisa de chave gratuita (API KEY + API PASS), pedida ao DECEA em
     aisweb.decea.mil.br → Publicações → API; digite-a no tablet ou em
