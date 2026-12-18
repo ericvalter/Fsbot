@@ -39,6 +39,8 @@ import json
 import re
 import threading
 
+import efb_dados as efbd
+
 from SimConnect import SimConnect, AircraftRequests, AircraftEvents
 
 try:
@@ -1398,9 +1400,27 @@ LEITURAS_EFB = [
     ("alt_ind", "INDICATED_ALTITUDE"),             # pés
     ("hora_local", "LOCAL_TIME"),                  # s desde meia-noite
     ("hora_zulu", "ZULU_TIME"),
+    ("dia_zulu", "ZULU_DAY_OF_MONTH"),
+    ("mes_zulu", "ZULU_MONTH_OF_YEAR"),
+    ("ano_zulu", "ZULU_YEAR"),
+    ("tq_esq", "FUEL_TANK_LEFT_MAIN_QUANTITY"),    # galões
+    ("tq_dir", "FUEL_TANK_RIGHT_MAIN_QUANTITY"),
+    ("tq_centro", "FUEL_TANK_CENTER_QUANTITY"),
+    ("tq_aux_esq", "FUEL_TANK_LEFT_AUX_QUANTITY"),
+    ("tq_aux_dir", "FUEL_TANK_RIGHT_AUX_QUANTITY"),
+    ("cap_esq", "FUEL_TANK_LEFT_MAIN_CAPACITY"),
+    ("cap_dir", "FUEL_TANK_RIGHT_MAIN_CAPACITY"),
+    ("cap_centro", "FUEL_TANK_CENTER_CAPACITY"),
+    ("cap_aux_esq", "FUEL_TANK_LEFT_AUX_CAPACITY"),
+    ("cap_aux_dir", "FUEL_TANK_RIGHT_AUX_CAPACITY"),
+    ("cap_total", "FUEL_TOTAL_CAPACITY"),
+    ("motores", "NUMBER_OF_ENGINES"),
 ]
+TANQUES = [("tq_esq", "cap_esq", "Asa esquerda"), ("tq_dir", "cap_dir", "Asa direita"),
+           ("tq_centro", "cap_centro", "Central"), ("tq_aux_esq", "cap_aux_esq", "Auxiliar esq."),
+           ("tq_aux_dir", "cap_aux_dir", "Auxiliar dir.")]
 EFB_POR_CICLO = 2
-efb = {"brutos": {}, "posicao": 0, "com1": None, "nav1": None, "ciclos": 0}
+efb = {"brutos": {}, "posicao": 0, "com1": None, "nav1": None, "ciclos": 0, "fluxo": {}}
 
 
 def atualizar_efb(aq):
@@ -1412,6 +1432,29 @@ def atualizar_efb(aq):
     if efb["ciclos"] % 20 == 1:            # frequências mudam pouco
         efb["com1"] = ler_indexada(aq, "COM_ACTIVE_FREQUENCY", 1)
         efb["nav1"] = ler_indexada(aq, "NAV_ACTIVE_FREQUENCY", 1)
+    if efb["ciclos"] % 10 == 5:            # consumo por motor (galões/hora)
+        n = efb["brutos"].get("motores")
+        n = int(n) if isinstance(n, (int, float)) and 0 < n <= 4 else 1
+        for i in range(1, n + 1):
+            efb["fluxo"][i] = ler_indexada(aq, "ENG_FUEL_FLOW_GPH", i)
+
+
+def dados_combustivel():
+    """Tanques (galões), consumo total (galões/hora) e autonomia (s de voo)."""
+    b = efb["brutos"]
+    tanques = []
+    for q, c, nome in TANQUES:
+        qtd, cap = b.get(q), b.get(c)
+        if isinstance(cap, (int, float)) and cap > 0.1:
+            tanques.append({"nome": nome, "gal": qtd if isinstance(qtd, (int, float)) else None,
+                            "cap": cap})
+    fluxos = [v for v in efb["fluxo"].values() if isinstance(v, (int, float)) and v >= 0]
+    fluxo = sum(fluxos) if fluxos else None
+    total = b.get("comb_gal")
+    autonomia = (total / fluxo * 3600 if isinstance(total, (int, float)) and fluxo and fluxo > 0.05
+                 else None)
+    return {"tanques": tanques, "fluxo_gph": fluxo, "autonomia_s": autonomia,
+            "cap_total": b.get("cap_total")}
 
 
 def frequencia_mhz(v):
@@ -1500,7 +1543,8 @@ def carregar_plano_simbrief(usuario):
                       "lat": gn("pos_lat"), "lon": gn("pos_long"),
                       "alt": gn("altitude_feet"), "rumo": gn("track_mag"),
                       "perna_nm": gn("distance"), "tempo_total_s": gn("time_total"),
-                      "via": g("via_airway")})
+                      "via": g("via_airway"), "vento_dir": gn("wind_dir"),
+                      "vento_kt": gn("wind_spd"), "oat": gn("oat")})
     # distância restante (pela rota) a partir de cada fixo até o destino
     restante = 0.0
     for f in reversed(fixos):
@@ -1524,6 +1568,8 @@ def carregar_plano_simbrief(usuario):
         "zfw": n("weights/est_zfw"), "tow": n("weights/est_tow"), "lw": n("weights/est_ldw"),
         "pax": n("weights/pax_count"), "carga": n("weights/cargo"),
         "metar_origem": t("weather/orig_metar"), "metar_destino": t("weather/dest_metar"),
+        "elev_origem": n("origin/elevation"), "elev_destino": n("destination/elevation"),
+        "tlr": efbd.extrair_tlr(raiz),
         "fixos": fixos,
     }
 
@@ -1573,6 +1619,37 @@ def distancia_pelo_plano(d):
 clima_cache = {"ids": None, "momento": 0.0, "dados": None, "erro": None}
 
 
+def baixar_estacoes(ids):
+    """METAR e TAF (aviationweather.gov) de uma lista de códigos ICAO."""
+    chave = ",".join(ids)
+    estacoes = {i: {"icao": i, "metar": None, "taf": None, "categoria": None, "vento": None,
+                    "temp": None, "qnh": None, "visib": None, "decod": None, "periodos": []}
+                for i in ids}
+    metars = json.loads(baixar_url(
+        f"https://aviationweather.gov/api/data/metar?ids={chave}&format=json") or b"[]")
+    for m in metars:
+        est = estacoes.get((m.get("icaoId") or "").upper())
+        if not est:
+            continue
+        est["metar"] = m.get("rawOb")
+        est["categoria"] = m.get("fltCat")
+        if m.get("wdir") is not None and m.get("wspd") is not None:
+            rajada = f"G{m['wgst']}" if m.get("wgst") else ""
+            est["vento"] = f"{m['wdir']}° {m['wspd']}{rajada} kt"
+        est["temp"] = m.get("temp")
+        est["qnh"] = m.get("altim")
+        est["visib"] = m.get("visib")
+        est["decod"] = efbd.decodificar_metar(m)
+    tafs = json.loads(baixar_url(
+        f"https://aviationweather.gov/api/data/taf?ids={chave}&format=json") or b"[]")
+    for tf in tafs:
+        est = estacoes.get((tf.get("icaoId") or "").upper())
+        if est:
+            est["taf"] = tf.get("rawTAF")
+            est["periodos"] = efbd.decodificar_taf(tf)
+    return estacoes
+
+
 def obter_clima(ids):
     ids = [i for i in dict.fromkeys(i.upper() for i in ids if i) if len(i) == 4]
     if not ids:
@@ -1581,36 +1658,71 @@ def obter_clima(ids):
     chave = ",".join(ids)
     if clima_cache["ids"] == chave and time.time() - clima_cache["momento"] < 600:
         return clima_cache["dados"]
-    estacoes = {i: {"icao": i, "metar": None, "taf": None, "categoria": None,
-                    "vento": None, "temp": None, "qnh": None, "visib": None} for i in ids}
-    erro = None
+    erro, estacoes = None, {}
     try:
-        metars = json.loads(baixar_url(
-            f"https://aviationweather.gov/api/data/metar?ids={chave}&format=json") or b"[]")
-        for m in metars:
-            est = estacoes.get((m.get("icaoId") or "").upper())
-            if not est:
-                continue
-            est["metar"] = m.get("rawOb")
-            est["categoria"] = m.get("fltCat")
-            if m.get("wdir") is not None and m.get("wspd") is not None:
-                rajada = f"G{m['wgst']}" if m.get("wgst") else ""
-                est["vento"] = f"{m['wdir']}° {m['wspd']}{rajada} kt"
-            est["temp"] = m.get("temp")
-            est["qnh"] = m.get("altim")
-            est["visib"] = m.get("visib")
-        tafs = json.loads(baixar_url(
-            f"https://aviationweather.gov/api/data/taf?ids={chave}&format=json") or b"[]")
-        for tf in tafs:
-            est = estacoes.get((tf.get("icaoId") or "").upper())
-            if est:
-                est["taf"] = tf.get("rawTAF")
+        estacoes = baixar_estacoes(ids)
     except Exception as ex:
         erro = f"Não consegui baixar METAR/TAF: {ex}"
+        estacoes = {i: {"icao": i} for i in ids}
     dados = {"erro": erro, "estacoes": list(estacoes.values()),
              "atualizado": datetime.now().strftime("%H:%M")}
     clima_cache.update(ids=chave, momento=time.time(), dados=dados)
     return dados
+
+
+clima_unico = {}
+
+
+def clima_de(icao):
+    """METAR/TAF de um aeroporto, com cache de 10 minutos."""
+    icao = (icao or "").upper()
+    if len(icao) != 4:
+        return None
+    guardado = clima_unico.get(icao)
+    if guardado and time.time() - guardado[0] < 600:
+        return guardado[1]
+    try:
+        est = baixar_estacoes([icao])[icao]
+    except Exception:
+        est = None
+    clima_unico[icao] = (time.time(), est)
+    return est
+
+
+# ---- Base de aeroportos e diário de bordo ----
+BASE = efbd.BaseAeroportos()
+DIARIO = efbd.Diario()
+
+
+def info_aeroporto(codigo=None, perto=False):
+    d = ULTIMO.get("d") or {}
+    lat, lon = posicao_graus(d.get("lat"), d.get("lon"))
+    if not BASE.pronta:
+        return {"estado_base": BASE.estado, "erro": BASE.erro, "aeroporto": None}
+    if perto:
+        a, _ = BASE.mais_proximo(lat, lon, max_nm=200)
+        codigo = a["icao"] if a else None
+        if not codigo:
+            return {"estado_base": BASE.estado, "erro": "Nenhum aeroporto a menos de 200 NM.",
+                    "aeroporto": None}
+    basico = BASE.buscar(codigo)
+    if not basico:
+        return {"estado_base": BASE.estado, "erro": f"Aeroporto {codigo} não encontrado.",
+                "aeroporto": None}
+    met = clima_de(basico["icao"])
+    b = efb["brutos"]
+    dist = (efbd.distancia_nm(lat, lon, basico["lat"], basico["lon"])
+            if lat is not None else None)
+    # vento: do simulador se o avião está perto; senão do METAR
+    if dist is not None and dist <= 30 and isinstance(b.get("vento_vel"), (int, float)):
+        vdir, vkt, fonte = b.get("vento_dir"), b.get("vento_vel"), "simulador (avião perto)"
+    elif met and met.get("decod") and met["decod"].get("vento_kt") is not None:
+        vdir, vkt, fonte = met["decod"].get("vento_dir"), met["decod"].get("vento_kt"), "METAR"
+    else:
+        vdir = vkt = fonte = None
+    completo = BASE.buscar(codigo, vdir, vkt)
+    return {"estado_base": BASE.estado, "erro": None, "aeroporto": completo, "metar": met,
+            "vento": {"dir": vdir, "kt": vkt, "fonte": fonte}, "distancia_nm": dist}
 
 
 # ---- Estado enviado ao tablet ----
@@ -1693,7 +1805,14 @@ def estado_para_web(endereco):
             "alt_ind": b.get("alt_ind"),
             "hora_local": hora_txt(b.get("hora_local")), "hora_zulu": hora_txt(b.get("hora_zulu")),
             "com1": frequencia_mhz(efb["com1"]), "nav1": frequencia_mhz(efb["nav1"]),
+            "combustivel": dados_combustivel(),
+            "metar_aviao": efbd.metar_do_aviao(b, dia=b.get("dia_zulu")),
+            "data_zulu": ([int(b["ano_zulu"]), int(b["mes_zulu"]), int(b["dia_zulu"])]
+                          if all(isinstance(b.get(k), (int, float)) and b.get(k)
+                                 for k in ("ano_zulu", "mes_zulu", "dia_zulu")) else None),
         },
+        "tempo_sim": d.get("tempo_sim"),
+        "chao": d.get("chao"),
         "eventos": eventos_para_web(),
     }
 
@@ -1745,6 +1864,12 @@ def iniciar_servidor_web():
                     pl = obter_plano(forcar)
                     self.responder(200, {"usuario": SIMBRIEF_USUARIO, "erro": pl["erro"],
                                          "plano": pl["dados"]})
+                elif url.path == "/api/aeroporto":
+                    q = parse_qs(url.query)
+                    self.responder(200, info_aeroporto((q.get("icao") or [""])[0],
+                                                       perto="perto" in q))
+                elif url.path == "/api/diario":
+                    self.responder(200, DIARIO.listar())
                 elif url.path == "/api/clima":
                     d = ULTIMO.get("d") or {}
                     dp = plano["dados"] or {}
@@ -1852,6 +1977,7 @@ def main():
             registrar(f"Tablet: abra {endereco} no navegador (mesmo Wi-Fi).", VERDE)
         if SIMBRIEF_USUARIO:
             threading.Thread(target=obter_plano, args=(True,), daemon=True).start()
+        BASE.carregar_em_segundo_plano()
     registrar(f"Avião: {e['aviao'] or 'não identificado'} -> máximo {TAXA_ALTA}x.", VERDE)
 
     def pedir_pausa():
@@ -1952,6 +2078,12 @@ def main():
             e["ciclo"] = time.time() - inicio_leitura
             leituras += 1
             ULTIMO["d"] = d
+            lat_g, lon_g = posicao_graus(d.get("lat"), d.get("lon"))
+            evento_diario = DIARIO.atualizar(d.get("chao"), d.get("gs"), lat_g, lon_g,
+                                             d.get("tempo_sim"), e.get("aviao"),
+                                             efb["brutos"].get("comb_gal"), BASE)
+            if evento_diario:
+                registrar(evento_diario, VERDE)
             if _unidade["graus"] and not e.get("unidade_avisada"):
                 e["unidade_avisada"] = True
                 registrar(f"Ângulos chegando em GRAUS (valor {_unidade['detectado_em']:.1f}): "

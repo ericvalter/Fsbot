@@ -27,6 +27,14 @@ Script em Python que se conecta ao MSFS (2020/2024) pelo SimConnect e:
     temperatura e componente de vento na pista
   - **Notas**: bloco de notas com carimbo de hora e posição
   - **Piloto auxiliar**: estabilidade, HDG, HDG automático, despausar e eventos
+  - **Aeroportos**: pistas (comprimento, piso, vento de cabeça e través em cada
+    cabeceira), frequências, elevação e METAR/TAF; base pública OurAirports,
+    baixada uma vez na pasta `dados_aeroportos/`
+  - **Diário de bordo**: cada decolagem e pouso registrados sozinhos em `diario_bordo.json`
+  - Também: perfil vertical da rota com o avião, vento previsto por fixo, dados de
+    decolagem e pouso do SimBrief (Runway Analysis), METAR/TAF em português,
+    "METAR do avião" com o clima do simulador, tanques, consumo e autonomia,
+    cronômetro (tempo de voo ou real) no mapa
 
 Taxa máxima por avião: Cessna 172 = 16x, A400M = 8x, demais = 8x
 (`TAXA_MAXIMA_POR_AVIAO`).
@@ -58,6 +66,9 @@ Os ajustes salvos na janela ficam em `ajustes_piloto.json`, na mesma pasta.
 ## Ferramentas (`ferramentas/`)
 
 Scripts usados durante o desenvolvimento:
+
+O módulo `efb_dados.py` (base de aeroportos, diário, METAR/TAF) precisa ficar na
+mesma pasta do script.
 
 | Arquivo | Para que serve |
 |---|---|

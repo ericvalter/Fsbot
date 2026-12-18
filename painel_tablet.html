@@ -153,6 +153,26 @@
   .item .marca { width: 26px; height: 26px; border-radius: 7px; border: 2px solid #4a5868; flex: none; display: flex; align-items: center; justify-content: center; }
   .item.feito .marca { background: var(--verde); border-color: var(--verde); }
 
+  .vsd { width: 100%; height: 150px; display: block; }
+  .vsd text { font-family: Consolas, "Roboto Mono", monospace; font-size: 11px; fill: #9fb0c2; }
+  .cron { position: absolute; z-index: 500; left: 10px; bottom: 34px; display: flex; align-items: center; gap: 6px;
+    background: rgba(8,12,17,.9); border: 1px solid #2b3847; border-radius: 10px; padding: 5px 6px 5px 12px; }
+  .cron .t { font-family: Consolas, "Roboto Mono", monospace; font-size: 20px; font-weight: 800; min-width: 96px; }
+  .cron button { border: 0; border-radius: 7px; background: #263241; color: #fff; font-weight: 800; font-size: 14px; padding: 7px 10px; }
+  .cron button.modo { font-size: 11px; font-weight: 700; color: var(--fraco); }
+  .tanque { margin-bottom: 8px; }
+  .tanque .barra { height: 14px; border-radius: 7px; }
+  .periodo { border-left: 3px solid var(--acento); padding: 6px 10px; margin: 6px 0; background: #0f161d; border-radius: 0 8px 8px 0; }
+  .periodo.tempo { border-left-color: var(--laranja); }
+  .periodo .p1 { font-weight: 700; font-size: 14px; }
+  .periodo .p2 { color: #c5d0db; font-size: 14px; }
+  details summary { cursor: pointer; color: var(--fraco); font-size: 13px; margin-top: 6px; }
+  table.tab { width: 100%; border-collapse: collapse; font-size: 15px; }
+  table.tab th { text-align: left; color: var(--fraco); font-size: 12px; text-transform: uppercase; padding: 6px; border-bottom: 1px solid var(--borda); }
+  table.tab td { padding: 8px 6px; border-bottom: 1px solid #222b36; }
+  table.tab .n { text-align: right; font-variant-numeric: tabular-nums; }
+  table.tab tr.melhor td { background: rgba(43,179,163,.16); font-weight: 700; }
+  .atalhos { display: flex; gap: 6px; flex-wrap: wrap; }
   .eventos { font-family: Consolas, "Roboto Mono", monospace; font-size: 13px; max-height: 40vh; overflow-y: auto; }
   .eventos div { padding: 3px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .eventos .hora { color: var(--fraco); margin-right: 8px; }
@@ -187,11 +207,13 @@
       <button data-app="plano" title="Plano de voo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="6" r="2.2"/><circle cx="18" cy="18" r="2.2"/><path d="M8.2 6H15a3 3 0 0 1 0 6H9a3 3 0 0 0 0 6h6.8"/></svg></button>
       <button data-app="mapa" title="Mapa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/></svg></button>
       <button data-app="clima" title="Clima"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 17h10a4 4 0 0 0 0-8 6 6 0 0 0-11.5 1.5A3.3 3.3 0 0 0 7 17z"/><path d="M9 21l1-2M13 21l1-2"/></svg></button>
+      <button data-app="aeroportos" title="Aeroportos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20h16"/><path d="M12 4v16"/><path d="M8 8h8"/><path d="M6 14l6-2 6 2"/></svg></button>
       <button data-app="aeronave" title="Aeronave"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c.8 0 1.3.9 1.3 2.2v5.3l7.7 4.3v2l-7.7-2.2v4.3l2.2 1.6V21L12 20l-3.5 1v-1.5l2.2-1.6v-4.3L3 15.8v-2l7.7-4.3V4.2C10.7 2.9 11.2 2 12 2z"/></svg></button>
       <div class="sep"></div>
       <button data-app="checklists" title="Checklists"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17"/><path d="M11 6h9M11 12h9M11 18h9"/></svg></button>
       <button data-app="calc" title="Calculadoras"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 12h2M14 12h2M8 16h2M14 16h2"/></svg></button>
       <button data-app="notas" title="Notas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 3h9l3 3v15H6z"/><path d="M9 10h6M9 14h6M9 18h4"/></svg></button>
+      <button data-app="diario" title="Diário de bordo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/><path d="M9 8h6"/></svg></button>
       <div class="sep"></div>
       <button data-app="piloto" title="Piloto auxiliar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="13" r="8"/><path d="M12 13l4-4M12 5V3M9 3h6"/></svg></button>
       <div class="icao" id="trDestino"></div>
@@ -240,6 +262,7 @@
         <div class="cab"><h1>Clima</h1><button class="botao" onclick="carregarClima()">Atualizar</button></div>
         <div class="corpo">
           <div class="cartao" style="margin-bottom:10px"><h3>Na posição do avião (simulador)</h3>
+            <div class="mono" id="cMetarAviao" style="margin:0 0 8px;font-size:16px">---</div>
             <div class="grade">
               <div class="linhad"><span>Vento</span><span class="gr" id="cVento">---</span></div>
               <div class="linhad"><span>Temperatura</span><span class="gr" id="cTemp">---</span></div>
@@ -268,6 +291,11 @@
             <div class="linhad"><span>Em peso</span><span id="aCombPeso">---</span></div>
             <div class="linhad"><span>Peso total</span><span id="aPeso">---</span></div>
             <div class="linhad"><span>Planejado no pouso</span><span id="aCombPouso">---</span></div></div>
+          <div class="cartao"><h3>Tanques e consumo</h3>
+            <div id="aTanques" class="dica">---</div>
+            <div class="linhad"><span>Consumo</span><span class="gr" id="aFluxo">---</span></div>
+            <div class="linhad"><span>Autonomia</span><span class="gr" id="aAutonomia">---</span></div>
+            <div class="linhad"><span>Sobra no destino</span><span id="aSobra">---</span></div></div>
           <div class="cartao"><h3>Rádios</h3>
             <div class="linhad"><span>COM1</span><span class="gr" id="aCom1">---</span></div>
             <div class="linhad"><span>NAV1</span><span class="gr" id="aNav1">---</span></div></div>
@@ -277,6 +305,24 @@
             <div class="linhad"><span>Até o destino</span><span class="gr" id="aEte">---</span></div>
             <div class="linhad"><span>Em tempo real</span><span id="aEteReal">---</span></div></div>
         </div></div>
+      </section>
+
+      <!-- ===== AEROPORTOS ===== -->
+      <section class="tela" id="t-aeroportos">
+        <div class="cab"><h1>Aeroportos</h1>
+          <div class="sb" style="flex:0 1 260px"><input type="text" id="apCodigo" placeholder="ICAO ou IATA" autocomplete="off"
+            onkeydown="if(event.key==='Enter')buscarAeroporto()"><button class="botao ac" onclick="buscarAeroporto()">Buscar</button></div></div>
+        <div class="corpo">
+          <div class="atalhos" id="apAtalhos" style="margin-bottom:10px"></div>
+          <div class="erro" id="apErro"></div>
+          <div id="apConteudo"><div class="dica">Escolha um aeroporto acima ou digite o código.</div></div>
+        </div>
+      </section>
+
+      <!-- ===== DIÁRIO ===== -->
+      <section class="tela" id="t-diario">
+        <div class="cab"><h1>Diário de bordo</h1><button class="botao" onclick="carregarDiario()">Atualizar</button></div>
+        <div class="corpo"><div id="diConteudo" class="dica">Carregando…</div></div>
       </section>
 
       <!-- ===== CHECKLISTS ===== -->
@@ -384,6 +430,9 @@
     <div><div class="r">Dist</div><div class="v" id="mWpDist">---</div></div>
     <div><div class="r">ETE</div><div class="v" id="mWpEte">---</div></div>
   </div>
+  <div class="cron"><span class="t" id="crTempo">00:00:00</span>
+    <button id="crPlay" onclick="cronAlternar()">▶</button><button onclick="cronZerar()">↺</button>
+    <button class="modo" id="crModo" onclick="cronModo()">tempo de voo</button></div>
   <div class="ferramentas">
     <button id="btSeguir" class="on" title="Centralizar no avião" onclick="alternarSeguir()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
     <button id="btRota" title="Mostrar rota inteira" onclick="verRotaInteira()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M7.5 16.5l9-9"/></svg></button>
@@ -422,6 +471,8 @@ function abrir(nome) {
   if (nome === "clima") carregarClima();
   if (nome === "checklists") desenharChecklist();
   if (nome === "calc" && estado && !$("dAtual").value) usarDadosAtuais();
+  if (nome === "aeroportos") { desenharAtalhos(); if (!apAtual) buscarAeroporto(planoAtual ? planoAtual.destino : null, !planoAtual); }
+  if (nome === "diario") carregarDiario();
   if (estado) desenhar(estado);
 }
 function modoDivisao(m) { $("dividido").className = "dividido " + m; guardar("divisao", m); setTimeout(() => mapa && mapa.invalidateSize(), 60); }
@@ -546,6 +597,7 @@ function desenharPlano() {
   const falta = s && num(s.dist) ? s.dist : null;
   const cab = `<div class="cabfix"><span>Ponto</span><span>Tempo</span><span>Alt (ft)</span><span>Rumo</span><span>Perna</span><span>Falta NM</span></div>`;
   $("planoConteudo").innerHTML = `
+    <div class="cartao" style="margin:6px 0 4px;padding:10px 12px"><h3>Perfil vertical</h3>${svgPerfil(p, s)}</div>
     <div class="fase" style="--cor:var(--f-partida)">
       <div class="titulo">Partida</div>
       <div class="cartao" style="padding:10px 12px;margin-bottom:4px"><b style="font-size:18px">${esc(p.origem)}</b>
@@ -565,7 +617,8 @@ function desenharPlano() {
       <div class="cartao" style="padding:10px 12px"><b style="font-size:18px">${esc(p.destino)}</b><span class="dica"> ${esc(p.destino_nome)}</span>
         ${p.alternado ? `<div class="dica" style="margin-top:4px">Alternado: <b>${esc(p.alternado)}</b></div>` : ""}
         <div class="dica" style="margin-top:4px">Combustível (${esc(p.unidade)}): rampa ${fmt(p.comb_rampa)} · pouso ${fmt(p.comb_pouso)} · reserva ${fmt(p.comb_reserva)}</div></div>
-    </div>`;
+    </div>
+    ${cartaoTlr(p.tlr)}`;
 }
 
 /* ================= clima ================= */
@@ -577,16 +630,163 @@ async function carregarClima() {
     $("climaErro").textContent = j.erro || "";
     $("climaInfo").textContent = j.atualizado ? "METAR e TAF · atualizado às " + j.atualizado : "METAR e TAF dos aeroportos do plano";
     const papel = {}; if (planoAtual) { papel[planoAtual.origem] = "Origem"; papel[planoAtual.destino] = "Destino"; if (planoAtual.alternado) papel[planoAtual.alternado] = "Alternado"; }
-    $("climaEstacoes").innerHTML = (j.estacoes || []).map(s => `<div class="cartao">
-      <h3>${papel[s.icao] || "Aeroporto"} · ${esc(s.icao)}${s.categoria ? `<span class="cat ${esc(s.categoria)}">${esc(s.categoria)}</span>` : ""}</h3>
-      <div class="linhad"><span>Vento</span><span>${esc(s.vento || "---")}</span></div>
-      <div class="linhad"><span>Temperatura</span><span>${fmt(s.temp, 0, " °C")}</span></div>
-      <div class="linhad"><span>QNH</span><span>${fmt(s.qnh, 0, " hPa")}</span></div>
-      <div class="linhad"><span>Visibilidade</span><span>${esc(s.visib ?? "---")}</span></div>
-      <div class="mono">${esc(s.metar || "sem METAR")}</div>${s.taf ? `<div class="mono">${esc(s.taf)}</div>` : ""}</div>`).join("");
+    $("climaEstacoes").innerHTML = (j.estacoes || []).map(s => cartaoEstacao(s, papel[s.icao] || "Aeroporto")).join("");
   } catch (e) { $("climaErro").textContent = "Falha ao falar com o PC."; }
   climaOcupado = false;
 }
+
+/* ================= clima: cartão de estação (METAR + TAF decodificados) ================= */
+function cartaoEstacao(s, papel) {
+  const d = s.decod || {};
+  const periodos = (s.periodos || []).map(p => `<div class="periodo ${/Temporariamente|PROB/.test(p.tipo) ? "tempo" : ""}">
+      <div class="p1">${esc(p.tipo)} · ${esc(p.de || "")} → ${esc(p.ate || "")}</div>
+      <div class="p2">${[p.vento, p.visibilidade, p.tempo, p.nuvens].filter(Boolean).map(esc).join(" · ") || "sem mudanças significativas"}</div></div>`).join("");
+  return `<div class="cartao">
+    <h3>${esc(papel)} · ${esc(s.icao)}${s.categoria ? `<span class="cat ${esc(s.categoria)}">${esc(s.categoria)}</span>` : ""}${d.hora ? ` <span class="dica">· ${esc(d.hora)}</span>` : ""}</h3>
+    <div class="linhad"><span>Vento</span><span>${esc(d.vento || s.vento || "---")}</span></div>
+    <div class="linhad"><span>Visibilidade</span><span>${esc(d.visibilidade || "---")}</span></div>
+    ${d.tempo ? `<div class="linhad"><span>Tempo presente</span><span>${esc(d.tempo)}</span></div>` : ""}
+    <div class="linhad"><span>Nuvens</span><span>${esc(d.nuvens || "---")}</span></div>
+    <div class="linhad"><span>Temp. / orvalho</span><span>${fmt(d.temp ?? s.temp, 0, " °C")} / ${fmt(d.orvalho, 0, " °C")}</span></div>
+    <div class="linhad"><span>QNH</span><span>${fmt(d.qnh ?? s.qnh, 0, " hPa")}</span></div>
+    <div class="mono">${esc(s.metar || "sem METAR")}</div>
+    ${periodos ? `<div style="margin-top:10px"><div class="dica" style="font-weight:700">Previsão (TAF)</div>${periodos}</div>` : ""}
+    ${s.taf ? `<details><summary>TAF original</summary><div class="mono">${esc(s.taf)}</div></details>` : ""}</div>`;
+}
+
+/* ================= perfil vertical ================= */
+function svgPerfil(p, s) {
+  const total = num(p.distancia_nm) && p.distancia_nm > 0 ? p.distancia_nm
+    : (p.fixos.length ? (p.fixos[0].restante_nm || 0) + (p.fixos[0].perna_nm || 0) : 0);
+  if (!total) return '<div class="dica">Sem dados de distância no plano.</div>';
+  const pts = [{ x: 0, alt: num(p.elev_origem) ? p.elev_origem : 0, id: p.origem }];
+  p.fixos.forEach(f => { if (num(f.restante_nm)) pts.push({ x: total - f.restante_nm, alt: num(f.alt) ? f.alt : 0, id: f.ident, f }); });
+  const altMax = Math.max(1000, ...pts.map(q => q.alt), s && num(s.alt) ? s.alt : 0) * 1.18;
+  const W = 1000, H = 150, m = { e: 8, d: 8, t: 22, b: 18 };
+  const X = x => m.e + x / total * (W - m.e - m.d), Y = a => H - m.b - a / altMax * (H - m.t - m.b);
+  const linha = pts.map((q, i) => `${i ? "L" : "M"}${X(q.x).toFixed(1)},${Y(q.alt).toFixed(1)}`).join(" ");
+  const area = `${linha} L${X(pts[pts.length - 1].x).toFixed(1)},${H - m.b} L${X(0).toFixed(1)},${H - m.b} Z`;
+  let rotulos = "", passo = Math.max(1, Math.ceil(pts.length / 9));
+  pts.forEach((q, i) => {
+    if (i % passo && i !== pts.length - 1) return;
+    const ancora = i === 0 ? "start" : (i === pts.length - 1 ? "end" : "middle");
+    rotulos += `<text x="${X(q.x).toFixed(1)}" y="${H - 4}" text-anchor="${ancora}">${esc(q.id || "")}</text>`;
+    if (q.f && num(q.f.vento_kt)) rotulos += `<text x="${X(q.x).toFixed(1)}" y="13" text-anchor="middle">${String(Math.round(q.f.vento_dir || 0)).padStart(3, "0")}/${Math.round(q.f.vento_kt)}</text>`;
+  });
+  let aviao = "";
+  if (s && num(s.dist) && num(s.alt)) {
+    const xa = X(Math.max(0, Math.min(total, total - s.dist))), ya = Y(s.alt);
+    aviao = `<line x1="${xa}" y1="${m.t - 4}" x2="${xa}" y2="${H - m.b}" stroke="#2bb3a3" stroke-dasharray="4 4"/>
+      <circle cx="${xa}" cy="${ya}" r="7" fill="#2bb3a3" stroke="#fff" stroke-width="2"/>
+      <text x="${Math.min(W - 60, xa + 10)}" y="${Math.max(m.t + 10, ya - 8)}" style="fill:#e7edf4;font-weight:700">${Math.round(s.alt)} ft</text>`;
+  }
+  return `<svg class="vsd" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+    <path d="${area}" fill="rgba(255,95,210,.12)"/><path d="${linha}" fill="none" stroke="#ff5fd2" stroke-width="2.5"/>
+    <line x1="${m.e}" y1="${H - m.b}" x2="${W - m.d}" y2="${H - m.b}" stroke="#2b3847"/>
+    ${rotulos}${aviao}</svg>
+    <div class="dica" style="display:flex;justify-content:space-between"><span>teto do gráfico ${Math.round(altMax / 100) * 100} ft · vento previsto em cima (direção/nós)</span><span>${fmt(total, 0, " NM")}</span></div>`;
+}
+
+/* ================= decolagem e pouso (SimBrief) ================= */
+const NOMES_TLR = { airport_icao: "Aeroporto", planned_runway: "Pista planejada", planned_weight: "Peso planejado",
+  wind_direction: "Vento (direção)", wind_speed: "Vento (velocidade)", temperature: "Temperatura", altimeter: "Altímetro",
+  surface_condition: "Pista", identifier: "Pista", length: "Comprimento", flap_setting: "Flaps", thrust_setting: "Potência",
+  speeds_v1: "V1", speeds_vr: "VR", speeds_v2: "V2", speeds_vref: "VREF", speeds_vapp: "VAPP",
+  distance_dry: "Distância (seca)", distance_wet: "Distância (molhada)", max_weight: "Peso máximo", headwind_component: "Vento de cabeça",
+  crosswind_component: "Vento de través" };
+function cartaoTlr(t) {
+  if (!t) return `<div class="cartao" style="margin-top:8px"><h3>Decolagem e pouso</h3><div class="dica">Para ver V-speeds e distâncias,
+    ative "Runway Analysis" nas opções do SimBrief e gere o plano de novo.</div></div>`;
+  const bloco = (titulo, x) => !x ? "" : `<div class="cartao"><h3>${titulo}</h3>
+    ${[...x.condicoes, ...x.pista].filter(([k]) => NOMES_TLR[k]).map(([k, v]) => `<div class="linhad"><span>${NOMES_TLR[k]}</span><span>${esc(v)}</span></div>`).join("")}</div>`;
+  return `<div class="grade" style="margin-top:8px">${bloco("Decolagem (SimBrief)", t.decolagem)}${bloco("Pouso (SimBrief)", t.pouso)}</div>`;
+}
+
+/* ================= aeroportos ================= */
+let apAtual = null;
+function desenharAtalhos() {
+  const b = [];
+  if (planoAtual) { b.push(["Origem " + planoAtual.origem, planoAtual.origem]); b.push(["Destino " + planoAtual.destino, planoAtual.destino]);
+    if (planoAtual.alternado) b.push(["Alternado " + planoAtual.alternado, planoAtual.alternado]); }
+  else if (estado && estado.destino) b.push(["Destino " + estado.destino, estado.destino]);
+  $("apAtalhos").innerHTML = b.map(([t, c]) => `<button class="botao" onclick="buscarAeroporto('${esc(c)}')">${esc(t)}</button>`).join("")
+    + `<button class="botao" onclick="buscarAeroporto(null,true)">Mais próximo do avião</button>`;
+}
+async function buscarAeroporto(codigo, perto) {
+  codigo = codigo || $("apCodigo").value.trim();
+  if (!codigo && !perto) return;
+  $("apErro").textContent = "Carregando…";
+  try {
+    const j = await (await fetch("/api/aeroporto?" + (perto ? "perto=1" : "icao=" + encodeURIComponent(codigo)), { cache: "no-store" })).json();
+    if (!j.aeroporto) { $("apErro").textContent = j.erro || ("Base de aeroportos: " + j.estado_base + " (na primeira vez o PC baixa os dados; aguarde um pouco)."); return; }
+    $("apErro").textContent = ""; apAtual = j; desenharAeroporto(j);
+  } catch (e) { $("apErro").textContent = "Falha ao falar com o PC."; }
+}
+function desenharAeroporto(j) {
+  const a = j.aeroporto, v = j.vento || {};
+  const linhas = a.cabeceiras.map(c => `<tr class="${c.ident === a.melhor_cabeceira ? "melhor" : ""}">
+      <td><b>${esc(c.ident)}</b>${c.ident === a.melhor_cabeceira ? " ✓" : ""}</td><td class="n">${fmt(c.rumo, 0, "°")}</td>
+      <td class="n">${fmt(c.comprimento_ft, 0, " ft")}<div class="dica">${fmt(num(c.comprimento_ft) ? c.comprimento_ft * .3048 : null, 0, " m")}</div></td>
+      <td>${esc(c.superficie)}${c.iluminada ? " · luz" : ""}</td>
+      <td class="n">${num(c.cabeca_kt) ? (c.cabeca_kt >= 0 ? "cabeça " : "cauda ") + Math.abs(c.cabeca_kt).toFixed(0) : "---"}</td>
+      <td class="n">${num(c.traves_kt) ? Math.abs(c.traves_kt).toFixed(0) + (c.traves_kt >= 0 ? " D" : " E") : "---"}</td></tr>`).join("");
+  const freqs = a.frequencias.map(f => `<div class="linhad"><span>${esc(f.tipo)} <span class="dica">${esc(f.descricao)}</span></span><span class="gr" style="font-size:20px">${fmt(f.mhz, 3)}</span></div>`).join("");
+  $("apConteudo").innerHTML = `
+    <div class="cartao" style="margin-bottom:10px"><h3>${esc(a.icao)}${a.iata ? " / " + esc(a.iata) : ""}</h3>
+      <div class="gr" style="font-size:22px">${esc(a.nome)}</div>
+      <div class="dica">${esc(a.cidade || "")}${a.cidade ? " · " : ""}${esc(a.pais || "")} · elevação ${fmt(a.elev_ft, 0, " ft")}${num(j.distancia_nm) ? " · " + j.distancia_nm.toFixed(0) + " NM do avião" : ""}</div></div>
+    <div class="cartao" style="margin-bottom:10px"><h3>Pistas ${num(v.kt) ? `· vento ${String(Math.round(v.dir || 0)).padStart(3, "0")}° ${Math.round(v.kt)} kt (${esc(v.fonte)})` : "· sem vento disponível"}</h3>
+      <table class="tab"><thead><tr><th>Cabeceira</th><th class="n">Rumo</th><th class="n">Comprimento</th><th>Piso</th><th class="n">Vento</th><th class="n">Través</th></tr></thead>
+      <tbody>${linhas || '<tr><td colspan="6" class="dica">Sem pistas na base.</td></tr>'}</tbody></table>
+      ${a.melhor_cabeceira ? `<div class="dica" style="margin-top:6px">✓ = cabeceira com mais vento de cabeça. Rumos verdadeiros.</div>` : ""}</div>
+    <div class="grade">
+      <div class="cartao"><h3>Frequências</h3>${freqs || '<div class="dica">Sem frequências na base.</div>'}</div>
+      ${j.metar ? cartaoEstacao(j.metar, "Clima") : ""}
+    </div>
+    <div class="dica" style="margin-top:8px">Pistas e frequências: OurAirports (mundo real); podem diferir um pouco da base do simulador.</div>`;
+}
+
+/* ================= diário de bordo ================= */
+async function carregarDiario() {
+  try {
+    const j = await (await fetch("/api/diario", { cache: "no-store" })).json();
+    const voos = j.voos.map(v => `<tr><td>${esc(v.data)}<div class="dica">${esc(v.decolagem_utc)}–${esc(v.pouso_utc)}Z</div></td>
+      <td><b>${esc(v.origem)}</b> → <b>${esc(v.destino)}</b><div class="dica">${esc(v.aviao || "")}</div></td>
+      <td class="n">${duracao(v.tempo_voo_s)}</td><td class="n">${fmt(v.distancia_nm, 0, " NM")}</td>
+      <td class="n">${fmt(v.combustivel_gal, 1, " gal")}</td></tr>`).join("");
+    const atual = j.em_andamento ? `<div class="cartao" style="margin-bottom:10px;border-color:var(--acento)"><h3>Voo em andamento</h3>
+      <div class="gr" style="font-size:22px">${esc(j.em_andamento.origem)} → …</div>
+      <div class="dica">${esc(j.em_andamento.aviao || "")} · decolou ${esc(j.em_andamento.decolagem_utc)}Z · ${fmt(j.em_andamento.distancia_nm, 0, " NM")} voados</div></div>` : "";
+    $("diConteudo").innerHTML = `${atual}
+      <div class="grade" style="margin-bottom:10px">
+        <div class="cartao"><h3>Voos registrados</h3><div class="gr">${j.total_voos}</div></div>
+        <div class="cartao"><h3>Tempo total de voo</h3><div class="gr">${duracao(j.total_horas_s)}</div></div></div>
+      <div class="cartao"><h3>Voos</h3>${voos ? `<table class="tab"><thead><tr><th>Data (UTC)</th><th>Rota</th><th class="n">Tempo de voo</th>
+        <th class="n">Distância</th><th class="n">Comb.</th></tr></thead><tbody>${voos}</tbody></table>`
+        : '<div class="dica">Nenhum voo ainda. O diário registra sozinho cada decolagem e pouso enquanto o script está rodando.</div>'}</div>`;
+  } catch (e) { $("diConteudo").textContent = "Falha ao falar com o PC."; }
+}
+
+/* ================= cronômetro (tempo de voo ou tempo real) ================= */
+let cron = (() => { try { return JSON.parse(ler("cron", "")) || null; } catch (e) { return null; } })()
+  || { modo: "voo", rodando: false, acumulado: 0, inicio: null };
+function cronAgora() { return cron.modo === "voo" ? (estado && num(estado.tempo_sim) ? estado.tempo_sim : null) : Date.now() / 1000; }
+function cronValor() { const a = cronAgora(); return cron.acumulado + (cron.rodando && num(a) && num(cron.inicio) ? Math.max(0, a - cron.inicio) : 0); }
+function cronSalvar() { guardar("cron", JSON.stringify(cron)); }
+function cronAlternar() {
+  const a = cronAgora(); if (!num(a)) return aviso("Sem o relógio do simulador ainda");
+  if (cron.rodando) { cron.acumulado = cronValor(); cron.rodando = false; } else { cron.inicio = a; cron.rodando = true; }
+  cronSalvar(); cronDesenhar();
+}
+function cronZerar() { cron.acumulado = 0; cron.inicio = cron.rodando ? cronAgora() : null; cronSalvar(); cronDesenhar(); }
+function cronModo() { cron.acumulado = cronValor(); cron.modo = cron.modo === "voo" ? "real" : "voo"; cron.inicio = cron.rodando ? cronAgora() : null; cronSalvar(); cronDesenhar(); }
+function cronDesenhar() {
+  const v = Math.floor(cronValor());
+  $("crTempo").textContent = `${String(Math.floor(v / 3600)).padStart(2, "0")}:${String(Math.floor(v % 3600 / 60)).padStart(2, "0")}:${String(v % 60).padStart(2, "0")}`;
+  $("crPlay").textContent = cron.rodando ? "❚❚" : "▶";
+  $("crModo").textContent = cron.modo === "voo" ? "tempo de voo" : "tempo real";
+}
+setInterval(cronDesenhar, 250);
 
 /* ================= checklists ================= */
 const CHECK_PADRAO = `# Antes da partida
@@ -694,7 +894,9 @@ function carimbar() {
 function barra(id, v, ok, ruim) { const el = $(id); if (!num(v)) { el.style.width = "0"; return; }
   el.style.width = Math.min(100, v / ruim * 100) + "%"; el.style.background = v < ok ? "#4fd06b" : (v > ruim ? "#f05a5a" : "#e9c46a"); }
 function dataUtc(f) {
-  const agora = new Date();
+  // usa a data do simulador (UTC) quando disponível; senão, a do tablet
+  const dz = f.data_zulu;
+  const agora = dz ? new Date(Date.UTC(dz[0], dz[1] - 1, dz[2])) : new Date();
   const d = `${DIAS[agora.getUTCDay()]}, ${agora.getUTCDate()} ${MESES[agora.getUTCMonth()]} ${agora.getUTCFullYear()}`;
   return d + " " + (f.hora_zulu || `${String(agora.getUTCHours()).padStart(2, "0")}:${String(agora.getUTCMinutes()).padStart(2, "0")}`) + " UTC";
 }
@@ -747,6 +949,7 @@ function desenhar(s) {
     $("cPressao").textContent = fmt(f.pressao, 0, " hPa");
     $("cVisib").textContent = num(f.visib_km) ? (f.visib_km >= 10 ? "10+ km" : f.visib_km.toFixed(1) + " km") : "---";
     $("cPrecip").textContent = f.precip || "---";
+    $("cMetarAviao").textContent = f.metar_aviao || "sem dados do simulador";
   }
   if (telaAtual === "aeronave") {
     $("aIas").textContent = fmt(f.ias, 0, " kt"); $("aTas").textContent = fmt(f.tas, 0, " kt"); $("aGs").textContent = fmt(s.gs, 0, " kt");
@@ -756,6 +959,15 @@ function desenhar(s) {
     $("aPeso").textContent = fmt(f.peso_lb, 0, " lb") + " / " + fmt(num(f.peso_lb) ? f.peso_lb * .4536 : null, 0, " kg");
     $("aCombPouso").textContent = planoAtual ? fmt(planoAtual.comb_pouso, 0, " " + planoAtual.unidade) : "---";
     $("aCom1").textContent = fmt(f.com1, 3); $("aNav1").textContent = fmt(f.nav1, 2);
+    const c = f.combustivel || {};
+    $("aTanques").innerHTML = (c.tanques || []).length ? c.tanques.map(t => {
+        const pct = num(t.gal) && t.cap ? Math.max(0, Math.min(100, t.gal / t.cap * 100)) : 0;
+        return `<div class="tanque"><div class="linhad"><span>${esc(t.nome)}</span><span>${fmt(t.gal, 1)} / ${fmt(t.cap, 0)} gal</span></div>
+          <div class="barra"><div style="width:${pct}%;background:${pct < 15 ? "#f05a5a" : pct < 30 ? "#e9c46a" : "#2bb3a3"}"></div></div></div>`; }).join("")
+      : "sem dados de tanques";
+    $("aFluxo").textContent = num(c.fluxo_gph) ? c.fluxo_gph.toFixed(1) + " gal/h" : "---";
+    $("aAutonomia").textContent = duracao(c.autonomia_s);
+    $("aSobra").textContent = num(c.autonomia_s) && num(ete) ? (c.autonomia_s - ete >= 0 ? duracao(c.autonomia_s - ete) + " de voo" : "⚠ não chega: falta " + duracao(ete - c.autonomia_s)) : "---";
     $("aHoraLocal").textContent = f.hora_local || "---"; $("aHoraZulu").textContent = f.hora_zulu ? f.hora_zulu + "Z" : "---";
     $("aEte").textContent = duracao(ete); $("aEteReal").textContent = num(ete) && s.taxa ? duracao(ete / s.taxa) + " em " + s.taxa + "x" : "---";
   }

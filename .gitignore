@@ -1,3 +1,5 @@
 __pycache__/
 *.pyc
 ajustes_piloto.json
+diario_bordo.json
+dados_aeroportos/
