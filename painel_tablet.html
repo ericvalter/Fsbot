@@ -249,7 +249,7 @@
       <section class="tela" id="t-plano">
         <div class="cab">
           <h1>Rota</h1>
-          <div class="sb"><input type="text" id="sbUsuario" placeholder="Usuário SimBrief" autocomplete="off">
+          <div class="sb"><input type="text" id="sbUsuario" placeholder="Usuário ou Pilot ID do SimBrief" autocomplete="off">
             <button class="botao ac" onclick="salvarSimbrief()">Carregar</button></div>
           <button class="botao ic" title="Recarregar" onclick="carregarPlano(true)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
         </div>
@@ -690,7 +690,7 @@ function linhaFixo(f, idx, s) {
 function desenharPlano() {
   const p = planoAtual;
   if (!p) { $("planoConteudo").innerHTML = `<div class="cartao" style="margin-top:8px"><h3>Sem plano carregado</h3>
-    <div class="dica">Digite seu usuário do SimBrief (o Navigraph Alias) acima e toque em <b>Carregar</b>.
+    <div class="dica">Digite seu usuário do SimBrief (Navigraph Alias) ou o Pilot ID (número, em Account Settings) acima e toque em <b>Carregar</b>.
     O último plano gerado no SimBrief aparece aqui, com a rota no mapa.</div></div>`; return; }
   const s = estado, idx = s ? s.plano_indice : null;
   const { emRota, chegada, destino } = fasesDoPlano(p);

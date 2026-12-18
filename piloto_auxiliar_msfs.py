@@ -1548,9 +1548,33 @@ def carregar_plano_simbrief(usuario):
     """Baixa o último plano (OFP) do SimBrief do usuário e resume o que o tablet usa."""
     import urllib.parse
     import xml.etree.ElementTree as ET
-    url = ("https://www.simbrief.com/api/xml.fetcher.php?username="
-           + urllib.parse.quote(usuario.strip()))
-    raiz = ET.fromstring(baixar_url(url))
+    import urllib.error
+    usuario = usuario.strip()
+    # número = Pilot ID (Account Settings do SimBrief); texto = nome de usuário
+    campo = "userid" if usuario.isdigit() else "username"
+    url = (f"https://www.simbrief.com/api/xml.fetcher.php?{campo}="
+           + urllib.parse.quote(usuario))
+    try:
+        corpo = baixar_url(url)
+    except urllib.error.HTTPError as ex:
+        corpo = ex.read() or b""            # o SimBrief explica o erro no corpo (XML)
+        if not corpo:
+            raise
+    raiz = ET.fromstring(corpo)
+    status = (raiz.findtext("fetch/status") or "").strip()
+    if status and status.lower() != "success":
+        traducoes = {
+            "unknown userid": "usuário ou Pilot ID não encontrado no SimBrief. Confira o nome "
+                              "em Account Settings, ou use o Pilot ID (número)",
+            "unknown username": "usuário não encontrado no SimBrief. Confira o nome em "
+                                "Account Settings, ou use o Pilot ID (número)",
+            "no flight plan": "essa conta ainda não tem plano gerado. Gere um no SimBrief "
+                              "(Generate Flight)",
+        }
+        for trecho, texto in traducoes.items():
+            if trecho in status.lower():
+                raise RuntimeError(f"{texto} [{status}]")
+        raise RuntimeError(f"o SimBrief respondeu: {status}")
 
     def t(caminho, padrao=None):
         el = raiz.find(caminho)
