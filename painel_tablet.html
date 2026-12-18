@@ -204,7 +204,7 @@
 <div class="tablet">
   <!-- ===== topo ===== -->
   <div class="topo">
-    <div class="esq"><span class="selo" id="tpTaxa">SIM --</span><span class="aviao" id="tpAviao">Flight Bag</span></div>
+    <div class="esq"><span class="selo" id="tpTaxa">SIM --</span><span class="selo pot" id="tpPot" style="display:none"></span><span class="aviao" id="tpAviao">Flight Bag</span></div>
     <div class="dir"><span id="tpData">---</span><span class="ponto" id="tpPonto" title="conexão com o PC"></span></div>
   </div>
 
@@ -292,6 +292,30 @@
       <section class="tela" id="t-aeronave">
         <div class="cab"><h1>Aeronave</h1></div>
         <div class="corpo"><div class="grade">
+          <div class="cartao"><h3>Autobrake e ground spoilers</h3>
+            <div class="linhad"><span>Autobrake (posição)</span><span class="gr" id="abPos">---</span></div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:6px 0 10px">
+              <button class="botao" onclick="comando('autobrake_menos')">− Autobrake</button>
+              <button class="botao" onclick="comando('autobrake_mais')">+ Autobrake</button></div>
+            <div class="linhad"><span>Ground spoilers</span><span class="gr" id="spEst">---</span></div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px">
+              <button class="botao ac" onclick="comando('spoiler_armar')">Armar</button>
+              <button class="botao" onclick="comando('spoiler_desarmar')">Desarmar</button></div>
+            <div class="dica" style="margin-top:8px">Se o valor não mudar depois do toque, este avião não aceita o comando padrão do simulador.</div></div>
+          <div class="cartao"><h3>Potência</h3>
+            <div class="linhad"><span>Posição da manete</span><span class="gr" id="pPos">---</span></div>
+            <div class="linhad"><span>Manete (média)</span><span id="pMedia">---</span></div>
+            <div class="linhad"><span>Autothrottle</span><span id="pAt">---</span></div>
+            <div id="pMotores" class="dica" style="margin-top:6px"></div>
+            <details style="margin-top:8px"><summary class="dica" style="cursor:pointer">Calibrar posições (<span id="pAviao">avião</span>)</summary>
+              <div class="dica" style="margin:6px 0">Coloque a manete na posição no simulador e toque no nome. Fica salvo para este avião.</div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+                <button class="botao" onclick="marcarPot('TOGA')">Marcar TOGA</button>
+                <button class="botao" onclick="marcarPot('MCT/FLEX')">Marcar MCT/FLEX</button>
+                <button class="botao" onclick="marcarPot('MCL')">Marcar MCL</button>
+                <button class="botao" onclick="marcarPot('IDLE')">Marcar IDLE</button></div>
+              <div class="dica" id="pMarcas" style="margin-top:6px"></div>
+              <button class="botao" style="margin-top:6px" onclick="marcarPot('apagar')">Apagar marcas</button></details></div>
           <div class="cartao"><h3>Velocidades e altitude</h3>
             <div class="linhad"><span>IAS</span><span class="gr" id="aIas">---</span></div>
             <div class="linhad"><span>TAS</span><span id="aTas">---</span></div>
@@ -873,6 +897,26 @@ function svgPerfil(p, s) {
     <div class="dica" style="display:flex;justify-content:space-between"><span>teto do gráfico ${Math.round(altMax / 100) * 100} ft · vento previsto em cima (direção/nós)</span><span>${fmt(total, 0, " NM")}</span></div>`;
 }
 
+/* ================= potência (manetes) ================= */
+function desenharPotencia(p) {
+  if (!p) return;
+  $("pPos").textContent = p.posicao || (Object.keys(p.marcas || {}).length ? "---" : "calibre abaixo");
+  $("pMedia").textContent = num(p.media) ? p.media.toFixed(0) + " %" : "---";
+  $("pAt").textContent = p.autothrottle === null || p.autothrottle === undefined ? "---" : (p.autothrottle ? "ligado" : "desligado");
+  $("pAviao").textContent = p.aviao || "avião";
+  $("pMotores").innerHTML = (p.motores || []).map(m => `Motor ${m.motor}: manete ${fmt(m.manete, 0, "%")}` +
+    (num(m.n1) ? ` · N1 ${fmt(m.n1, 0, "%")}` : "") + (num(m.torque) ? ` · torque ${fmt(m.torque, 0, "%")}` : "")).join("<br>");
+  const mk = Object.entries(p.marcas || {}).sort((a, b) => b[1] - a[1]);
+  $("pMarcas").textContent = mk.length ? "Marcas: " + mk.map(([k, v]) => `${k} ${v.toFixed(0)}%`).join(" · ") : "Nenhuma marca ainda.";
+}
+async function marcarPot(nome) {
+  try {
+    const j = await (await fetch("/api/potencia_marca", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nome }) })).json();
+    aviso(j.mensagem || (j.ok ? "Ok" : "Falhou"));
+  } catch (e) { aviso("Sem resposta do PC"); }
+}
+
 /* ================= cartas (AISWEB) ================= */
 let caAtual = null, caFiltro = "";
 async function buscarCartas(codigo) {
@@ -1146,6 +1190,8 @@ function dataUtc(f) {
 function desenhar(s) {
   estado = s; const f = s.efb || {};
   $("tpTaxa").textContent = s.taxa ? "SIM " + s.taxa + "x" : "SIM --";
+  const pot = s.efb && s.efb.potencia, posTxt = pot && pot.posicao && !pot.posicao.includes(" ") ? pot.posicao : "";
+  $("tpPot").style.display = posTxt ? "" : "none"; $("tpPot").textContent = posTxt;
   $("tpAviao").textContent = s.aviao || "Flight Bag";
   $("tpData").textContent = dataUtc(f);
   const play = $("play");
@@ -1215,6 +1261,10 @@ function desenhar(s) {
         return `<div class="tanque"><div class="linhad"><span>${esc(t.nome)}</span><span>${fmt(t.gal, 1)} / ${fmt(t.cap, 0)} gal</span></div>
           <div class="barra"><div style="width:${pct}%;background:${pct < 15 ? "#f05a5a" : pct < 30 ? "#e9c46a" : "#2bb3a3"}"></div></div></div>`; }).join("")
       : "sem dados de tanques";
+    desenharPotencia(f.potencia);
+    $("abPos").textContent = num(f.autobrake) ? String(Math.round(f.autobrake)) : "---";
+    $("spEst").textContent = f.spoiler_armado === null || f.spoiler_armado === undefined ? "---" : (f.spoiler_armado ? "ARMADOS" : "desarmados");
+    $("spEst").className = "gr " + (f.spoiler_armado ? "ok" : "");
     $("aFluxo").textContent = num(c.fluxo_gph) ? c.fluxo_gph.toFixed(1) + " gal/h" : "---";
     $("aAutonomia").textContent = duracao(c.autonomia_s);
     $("aSobra").textContent = num(c.autonomia_s) && num(ete) ? (c.autonomia_s - ete >= 0 ? duracao(c.autonomia_s - ete) + " de voo" : "⚠ não chega: falta " + duracao(ete - c.autonomia_s)) : "---";

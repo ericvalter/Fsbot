@@ -1037,7 +1037,15 @@ JANELA_ABERTA = {"sim": False}
 ARQUIVO_AJUSTES = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                "ajustes_piloto.json")
 PARAR = threading.Event()       # avisa o laço principal para encerrar
-PEDIDOS = {"despausar": False, "hdg_auto": False, "alternar_pausa": False, "alternar_manual": False}
+PEDIDOS = {"despausar": False, "hdg_auto": False, "alternar_pausa": False, "alternar_manual": False,
+           "acoes": []}
+# comandos de cabine que o tablet pode mandar (nome no tablet -> evento do simulador, texto)
+ACOES_CABINE = {
+    "autobrake_mais": ("INCREASE_AUTOBRAKE_CONTROL", "autobrake +1"),
+    "autobrake_menos": ("DECREASE_AUTOBRAKE_CONTROL", "autobrake -1"),
+    "spoiler_armar": ("SPOILERS_ARM_ON", "ground spoilers ARMADOS"),
+    "spoiler_desarmar": ("SPOILERS_ARM_OFF", "ground spoilers desarmados"),
+}
 TAXA_MANUAL = {"sim": False}    # True = o script não acelera nem desacelera (você controla a taxa)  # pedidos da janela para o laço principal
 ULTIMO = {"d": None}            # últimas leituras, para a janela mostrar
 
@@ -1113,6 +1121,8 @@ def carregar_ajustes():
                         ("CARTO_CHAVE", "carto_chave")):
         if dados.get(chave):
             globals()[nome] = dados[chave]
+    if isinstance(dados.get("marcas_potencia"), dict):
+        MARCAS_POTENCIA.update(dados["marcas_potencia"])
     if "taxa_manual" in dados:
         TAXA_MANUAL["sim"] = bool(dados["taxa_manual"])
     if "coleta_tablet" in dados:
@@ -1128,6 +1138,7 @@ def salvar_ajustes():
     dados["carto_chave"] = globals().get("CARTO_CHAVE", "")
     dados["coleta_tablet"] = bool(globals().get("USAR_WEB", True))
     dados["taxa_manual"] = bool(TAXA_MANUAL["sim"])
+    dados["marcas_potencia"] = MARCAS_POTENCIA
     with open(ARQUIVO_AJUSTES, "w", encoding="utf-8") as f:
         json.dump(dados, f, indent=2, ensure_ascii=False)
 
@@ -1473,6 +1484,9 @@ LEITURAS_EFB = [
     ("tas", "AIRSPEED_TRUE"),                      # nós
     ("alt_ind", "INDICATED_ALTITUDE"),             # pés
     ("hora_local", "LOCAL_TIME"),                  # s desde meia-noite
+    ("autothrottle", "AUTOTHROTTLE_ACTIVE"),
+    ("autobrake", "AUTO_BRAKE_SWITCH_CB"),
+    ("spoiler_armado", "SPOILERS_ARMED"),
     ("gps_ant_id", "GPS_WP_PREV_ID"),              # plano do GPS do avião (sem SimBrief)
     ("gps_ant_lat", "GPS_WP_PREV_LAT"),
     ("gps_ant_lon", "GPS_WP_PREV_LON"),
@@ -1502,7 +1516,11 @@ TANQUES = [("tq_esq", "cap_esq", "Asa esquerda"), ("tq_dir", "cap_dir", "Asa dir
            ("tq_centro", "cap_centro", "Central"), ("tq_aux_esq", "cap_aux_esq", "Auxiliar esq."),
            ("tq_aux_dir", "cap_aux_dir", "Auxiliar dir.")]
 EFB_POR_CICLO = 2
-efb = {"brutos": {}, "posicao": 0, "com1": None, "nav1": None, "ciclos": 0, "fluxo": {}}
+efb = {"brutos": {}, "posicao": 0, "com1": None, "nav1": None, "ciclos": 0, "fluxo": {},
+       "motor": {}, "motor_vez": 1}
+# posições de manete marcadas pelo usuário, por avião: {"A400M": {"TOGA": 100.0, "MCL": 85.0}}
+MARCAS_POTENCIA = {}
+NOMES_POSICAO = ("TOGA", "MCT/FLEX", "MCL", "IDLE")
 
 
 def atualizar_efb(aq):
@@ -1519,6 +1537,81 @@ def atualizar_efb(aq):
         n = int(n) if isinstance(n, (int, float)) and 0 < n <= 4 else 1
         for i in range(1, n + 1):
             efb["fluxo"][i] = ler_indexada(aq, "ENG_FUEL_FLOW_GPH", i)
+    if efb["ciclos"] % 2 == 0:             # potência: um motor por vez (manete, N1, torque)
+        n = efb["brutos"].get("motores")
+        n = int(n) if isinstance(n, (int, float)) and 0 < n <= 4 else 1
+        i = efb["motor_vez"] if efb["motor_vez"] <= n else 1
+        efb["motor"][i] = {
+            "manete": ler_indexada(aq, "GENERAL_ENG_THROTTLE_LEVER_POSITION", i),
+            "n1": ler_indexada(aq, "TURB_ENG_N1", i),
+            "torque": ler_indexada(aq, "ENG_TORQUE_PERCENT", i),
+        }
+        for velho in [k for k in efb["motor"] if k > n]:
+            del efb["motor"][velho]
+        efb["motor_vez"] = i % n + 1
+
+
+def chave_aviao():
+    nome = ((ULTIMO.get("e") or {}).get("aviao") or "avião").upper()
+    for curto in ("A400M", "172", "SKYHAWK"):
+        if curto in nome:
+            return curto
+    return nome[:40]
+
+
+def _pct(v):
+    """Valores em porcentagem (a biblioteca já entrega 0–100)."""
+    return v if isinstance(v, (int, float)) else None
+
+
+def dados_potencia():
+    """Manetes, N1 e torque por motor + o nome da posição (pela calibração do usuário)."""
+    motores = []
+    for i in sorted(efb["motor"]):
+        m = efb["motor"][i]
+        motores.append({"motor": i, "manete": _pct(m.get("manete")), "n1": _pct(m.get("n1")),
+                        "torque": _pct(m.get("torque"))})
+    manetes = [m["manete"] for m in motores if isinstance(m["manete"], (int, float))]
+    media = sum(manetes) / len(manetes) if manetes else None
+    marcas = MARCAS_POTENCIA.get(chave_aviao(), {})
+    posicao = None
+    if media is not None:
+        if media < -1:
+            posicao = "REVERSO"
+        elif marcas:
+            nome, valor = min(marcas.items(), key=lambda kv: abs(kv[1] - media))
+            if abs(valor - media) <= 2.5:
+                posicao = nome
+            else:
+                acima = [k for k, v in marcas.items() if v > media]
+                abaixo = [k for k, v in marcas.items() if v < media]
+                if acima and abaixo:
+                    a = min(acima, key=lambda k: marcas[k])
+                    b = max(abaixo, key=lambda k: marcas[k])
+                    posicao = f"entre {b} e {a}"
+                elif acima:
+                    posicao = f"abaixo de {min(acima, key=lambda k: marcas[k])}"
+                else:
+                    posicao = f"acima de {max(abaixo, key=lambda k: marcas[k])}"
+    at = efb["brutos"].get("autothrottle")
+    return {"motores": motores, "media": media, "posicao": posicao, "marcas": marcas,
+            "aviao": chave_aviao(),
+            "autothrottle": bool(at) if isinstance(at, (int, float)) else None}
+
+
+def marcar_potencia(nome):
+    """Guarda a posição atual da manete com o nome dado (ou apaga as marcas)."""
+    chave = chave_aviao()
+    if nome == "apagar":
+        MARCAS_POTENCIA.pop(chave, None)
+        return True, "Marcas apagadas"
+    if nome not in NOMES_POSICAO:
+        return False, "Posição desconhecida"
+    media = dados_potencia()["media"]
+    if media is None:
+        return False, "Ainda não li as manetes. Espere uns segundos."
+    MARCAS_POTENCIA.setdefault(chave, {})[nome] = round(media, 1)
+    return True, f"{nome} marcado em {media:.0f}% para {chave}"
 
 
 def dados_combustivel():
@@ -1920,6 +2013,8 @@ def estado_para_web(endereco):
             "hora_local": hora_txt(b.get("hora_local")), "hora_zulu": hora_txt(b.get("hora_zulu")),
             "com1": frequencia_mhz(efb["com1"]), "nav1": frequencia_mhz(efb["nav1"]),
             "combustivel": dados_combustivel(),
+            "potencia": dados_potencia(),
+            "autobrake": b.get("autobrake"), "spoiler_armado": b.get("spoiler_armado"),
             "metar_aviao": efbd.metar_do_aviao(b, dia=b.get("dia_zulu")),
             "data_zulu": ([int(b["ano_zulu"]), int(b["mes_zulu"]), int(b["dia_zulu"])]
                           if all(isinstance(b.get(k), (int, float)) and b.get(k)
@@ -2071,12 +2166,23 @@ def iniciar_servidor_web():
                              "taxa_manual": ("alternar_manual", "Modo da taxa trocado"),
                              "despausar": ("despausar", "Despausar enviado"),
                              "hdg_auto": ("hdg_auto", "HDG automático enviado")}
-                if acao in mensagens:
+                if acao in ACOES_CABINE:
+                    PEDIDOS["acoes"].append(acao)
+                    self.responder(200, {"ok": True, "mensagem": "Enviado: " + ACOES_CABINE[acao][1]})
+                elif acao in mensagens:
                     chave, msg = mensagens[acao]
                     PEDIDOS[chave] = True
                     self.responder(200, {"ok": True, "mensagem": msg})
                 else:
                     self.responder(400, {"ok": False, "mensagem": "comando desconhecido"})
+            elif self.path == "/api/potencia_marca":
+                ok, msg = marcar_potencia(corpo.get("nome"))
+                if ok:
+                    try:
+                        salvar_ajustes()
+                    except Exception:
+                        pass
+                self.responder(200, {"ok": ok, "mensagem": msg})
             elif self.path == "/api/carto":
                 CARTO_CHAVE = (corpo.get("chave") or "").strip()
                 try:
@@ -2308,6 +2414,18 @@ def main():
                     salvar_ajustes()
                 except Exception:
                     pass
+
+            while PEDIDOS["acoes"]:                # autobrake / spoilers pedidos pelo tablet
+                acao = PEDIDOS["acoes"].pop(0)
+                evento, texto_acao = ACOES_CABINE[acao]
+                try:
+                    ae.find(evento)()
+                    registrar(f"COMANDO {evento}: {texto_acao}.", VERDE)
+                except Exception as ex:
+                    registrar(f"{evento} não funcionou neste avião ({ex}).", AMARELO)
+                time.sleep(0.15)
+                efb["brutos"]["autobrake"] = ler(aq, "AUTO_BRAKE_SWITCH_CB")      # mostra já o efeito
+                efb["brutos"]["spoiler_armado"] = ler(aq, "SPOILERS_ARMED")
 
             if PEDIDOS["despausar"]:
                 PEDIDOS["despausar"] = False

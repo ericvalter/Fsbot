@@ -33,6 +33,11 @@ Script em Python que se conecta ao MSFS (2020/2024) pelo SimConnect e:
   - **Rota com ou sem SimBrief**: na tela Rota, escolha entre o plano do SimBrief
     (rota completa, perfil vertical, combustível) e o do simulador (GPS do avião:
     fixo anterior, próximo e destino, com distâncias e tempos, também no mapa)
+  - **Potência**: manete, N1 e torque de cada motor e autothrottle; marcando uma vez
+    as posições (TOGA, MCT/FLEX, MCL, IDLE) de cada avião, o tablet mostra o nome
+    da posição atual (também no topo da tela)
+  - **Autobrake e ground spoilers**: botões para subir/descer o autobrake e
+    armar/desarmar os spoilers (comandos padrão do simulador; alguns aviões ignoram)
   - **Cartas** (Brasil): ADC, PDC, SID, STAR, IAC, VAC… oficiais do DECEA pela API
     AISWEB. Precisa de chave gratuita (API KEY + API PASS), pedida ao DECEA em
     aisweb.decea.mil.br → Publicações → API; digite-a no tablet ou em
