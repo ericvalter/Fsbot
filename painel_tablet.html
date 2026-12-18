@@ -556,7 +556,7 @@ function abrir(nome) {
   if (nome === "calc" && estado && !$("dAtual").value) usarDadosAtuais();
   if (nome === "aeroportos") { desenharAtalhos(); if (!apAtual) buscarAeroporto(planoAtual ? planoAtual.destino : null, !planoAtual); }
   if (nome === "diario") carregarDiario();
-  if (nome === "cartas" && !caAtual) buscarCartas(planoAtual ? planoAtual.destino : "");
+  if (nome === "cartas" && !caAtual) { const dst = planoAtual ? planoAtual.destino || "" : ""; buscarCartas(/^S/i.test(dst) ? dst : ""); }
   if (estado) desenhar(estado);
 }
 function modoDivisao(m) { $("dividido").className = "dividido " + m; guardar("divisao", m); setTimeout(() => mapa && mapa.invalidateSize(), 60); }
@@ -1011,7 +1011,9 @@ async function buscarCartas(codigo) {
   const icao = (codigo ?? $("caCodigo").value ?? "").trim().toUpperCase();
   $("caCodigo").value = icao;
   $("caErro").textContent = "";
-  if (!icao) { $("caConteudo").innerHTML = `<div class="dica">Digite o código ICAO de um aeródromo brasileiro (ex.: SBGR).</div>`; return; }
+  if (!icao) {
+    $("caAtalhos").innerHTML = `<button class="botao" onclick="mostrarChaveAisweb()">Chave AISWEB</button>`;
+    $("caConteudo").innerHTML = `<div class="dica">Digite o código ICAO de um aeródromo brasileiro (ex.: SBGR) e toque em Buscar.</div>`; return; }
   $("caConteudo").innerHTML = `<div class="dica">Consultando a AISWEB…</div>`;
   try {
     const j = await (await fetch("/api/cartas?icao=" + encodeURIComponent(icao), { cache: "no-store" })).json();
