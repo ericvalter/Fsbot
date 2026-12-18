@@ -102,6 +102,9 @@ ESPERA_APOS_TAXA = 0.5          # segundos entre um comando de taxa e outro
 VERIFICAR_AP = True             # alarme (PC e tablet) se o piloto automático desligar em voo;
                                 # na taxa automática também desce para 1x e pausa a aceleração
 AP_SILENCIO_PERTO_NM = 15       # sem alarme a menos de X NM do destino (desligar o AP para pousar)
+VERIFICAR_ROTA = True           # alarme (PC e tablet) se o avião se afastar muito da rota do GPS
+DESVIO_ALARME_NM = 2.0          # distância lateral da rota (NM) que dispara o alarme
+DESVIO_ALARME_S = 10            # precisa ficar fora por X segundos seguidos
 EXIGIR_AP = False               # True = só acelera com o AP ligado.
                                 # O A400M não liga o AUTOPILOT_MASTER padrão, por isso False.
 # Ao desestabilizar: desce direto para 2x. Na volta, sobe por etapas:
@@ -892,6 +895,10 @@ def desenhar(e, d, leituras):
              f"x CRS {fmt(d['crs'], '°', 0).strip()}{RESET}")
     L.append(f"   AP ligado   : {sim_nao(d.get('ap_algum'))}{'   (obrigatório)' if EXIGIR_AP else ''}"
              + (f"   {VERMELHO}{NEGRITO}<< AP DESLIGOU! >>{RESET}" if ALARME_AP['ativo'] else ""))
+    xtk = ALARME_ROTA["xtk"]
+    if xtk is not None:
+        L.append(f"   Fora da rota: {abs(xtk):.1f} NM à {'direita' if xtk > 0 else 'esquerda'}"
+                 + (f"   {VERMELHO}{NEGRITO}<< DESVIO GRANDE! >>{RESET}" if ALARME_ROTA['ativo'] else ""))
     L.append(f"   No chão     : {sim_nao(d['chao'])}")
     b, pt, v, a = d["bruto"]
     L.append(f"   {CINZA}Bruto       : bank={b!r}  pitch={pt!r}  VS={v!r}  AP={a!r}{RESET}")
@@ -1069,6 +1076,18 @@ for _n in range(1, 10):
 ACOES_CABINE["atc_0"] = ("ATC_MENU_0", "ATC opção 0")
 TAXA_MANUAL = {"sim": False}
 ALARME_AP = {"ativo": False, "desde": None}
+ALARME_ROTA = {"ativo": False, "desde": None, "xtk": None, "lado": None, "silenciado": False}
+
+
+def desvio_lateral(d):
+    """Distância (NM) do avião até a linha da perna atual: + = à direita da rota."""
+    dist, brg, crs = d.get("prox_dist"), d.get("brg"), d.get("crs")
+    if not all(isinstance(v, (int, float)) for v in (dist, brg, crs)):
+        return None
+    dif = (brg - crs + 540) % 360 - 180          # o waypoint está à direita => avião à esquerda
+    if abs(dif) > 90:                              # já passou do waypoint: não vale para esta perna
+        return None
+    return -dist * math.sin(math.radians(dif))
 
 
 def bipar():
@@ -1107,12 +1126,14 @@ AJUSTAVEIS = [
     ("Rota (modo HDG)", "TEMPO_ANTES_WP", "Reduz a taxa a X s do waypoint", 10, 0, 900, "t_wp"),
     ("Rota (modo HDG)", "TAXA_PERTO_WP", "Taxa máxima perto do waypoint (x)", TAXAS, 1, 32, None),
     ("Chegada", "DISTANCIA_MENU_NM", "Abre o menu a X NM do destino", 1, 0, 500, "dist_destino"),
+    ("Segurança", "DESVIO_ALARME_NM", "Alarme se sair da rota mais de (NM)", 0.5, 0.2, 50, None),
 ]
 BOOLEANOS = [
     ("Rota (modo HDG)", "CORRIGIR_DESVIO", "Corrigir vento e desvio da rota"),
     ("Rota (modo HDG)", "REDUZIR_PERTO_WP", "Reduzir a taxa perto do waypoint"),
     ("Aceleração", "EXIGIR_AP", "Só acelerar com o piloto automático ligado"),
     ("Segurança", "VERIFICAR_AP", "Alarme se o piloto automático desligar"),
+    ("Segurança", "VERIFICAR_ROTA", "Alarme se desviar muito da rota"),
 ]
 NAO_SALVAR = {"TAXA_ALTA"}      # depende do avião: vem de TAXA_MAXIMA_POR_AVIAO
 
@@ -1276,15 +1297,31 @@ def abrir_janela(trabalho):
     alarme_ap = tk.Label(barra, text="⚠  PILOTO AUTOMÁTICO DESLIGOU  —  clique aqui quando estiver ciente",
                          font=("Segoe UI", 13, "bold"), fg="white", bg="#c62828", cursor="hand2", pady=8)
     alarme_ap.bind("<Button-1>", lambda ev: PEDIDOS.__setitem__("ap_ciente", True))
-    alarme_visto = {"v": False}
+    alarme_visto = {"v": ""}
+
+    def piscar_alarme():                     # pisca a faixa enquanto houver alarme
+        if alarme_visto["v"]:
+            alarme_ap.config(bg="#7f1212" if alarme_ap.cget("bg") == "#c62828" else "#c62828")
+        raiz.after(500, piscar_alarme)
+    raiz.after(500, piscar_alarme)
 
     def pintar_alarme_ap():
-        if ALARME_AP["ativo"] == alarme_visto["v"]:
-            return
-        alarme_visto["v"] = ALARME_AP["ativo"]
+        textos = []
         if ALARME_AP["ativo"]:
+            textos.append("PILOTO AUTOMÁTICO DESLIGOU")
+        if ALARME_ROTA["ativo"] and isinstance(ALARME_ROTA["xtk"], (int, float)):
+            textos.append(f"{abs(ALARME_ROTA['xtk']):.1f} NM À {ALARME_ROTA['lado'].upper()} DA ROTA")
+        chave = " · ".join(textos)
+        if chave == alarme_visto["v"]:
+            return
+        novo = chave and not alarme_visto["v"]
+        alarme_visto["v"] = chave
+        if chave:
+            alarme_ap.config(text=f"⚠  {chave}  —  clique aqui quando estiver ciente")
+        if chave:
             alarme_ap.grid(row=1, column=0, columnspan=4, sticky="ew", pady=(8, 0))
-            raiz.bell()
+            if novo:
+                raiz.bell()
         else:
             alarme_ap.grid_remove()
 
@@ -2029,6 +2066,8 @@ def estado_para_web(endereco):
         "aviao": e.get("aviao"),
         "pausado": pausado,
         "ap_alarme": ALARME_AP["ativo"], "ap_desde": ALARME_AP["desde"],
+        "rota_alarme": ALARME_ROTA["ativo"], "rota_xtk": ALARME_ROTA["xtk"],
+        "rota_lado": ALARME_ROTA["lado"],
         "ap_ligado": (ULTIMO.get("d") or {}).get("ap_algum"),
         "manual": TAXA_MANUAL["sim"],
         "taxa": d.get("taxa"), "limite": e.get("limite") or TAXA_ALTA, "perto_wp": e.get("perto_wp"),
@@ -2474,6 +2513,35 @@ def main():
         if not TAXA_MANUAL["sim"]:
             ir_para_1x(ler(aq, "SIMULATION_RATE"), "piloto automático desligou")
 
+    def vigiar_rota(d, e):
+        """Alarme quando o avião fica mais de DESVIO_ALARME_NM fora da rota por DESVIO_ALARME_S."""
+        xtk = desvio_lateral(d)
+        ALARME_ROTA["xtk"] = xtk
+        if not VERIFICAR_ROTA or d.get("chao") or xtk is None or e.get("modo") != "auto":
+            e["rota_fora_desde"] = None
+            if ALARME_ROTA["ativo"] and (xtk is None or d.get("chao")):
+                ALARME_ROTA["ativo"] = False
+            return
+        agora = time.time()
+        if abs(xtk) < DESVIO_ALARME_NM * 0.5:            # voltou para perto da rota
+            e["rota_fora_desde"] = None
+            ALARME_ROTA["silenciado"] = False
+            if ALARME_ROTA["ativo"]:
+                ALARME_ROTA["ativo"] = False
+                registrar(f"De volta à rota ({abs(xtk):.1f} NM).", VERDE)
+            return
+        if abs(xtk) < DESVIO_ALARME_NM:
+            e["rota_fora_desde"] = None
+            return
+        e["rota_fora_desde"] = e.get("rota_fora_desde") or agora
+        lado = "direita" if xtk > 0 else "esquerda"
+        ALARME_ROTA["lado"] = lado
+        if (not ALARME_ROTA["ativo"] and not ALARME_ROTA["silenciado"]
+                and agora - e["rota_fora_desde"] >= DESVIO_ALARME_S):
+            ALARME_ROTA.update(ativo=True, desde=agora)
+            registrar(f"ATENÇÃO: {abs(xtk):.1f} NM à {lado} da rota!", VERMELHO)
+            bipar()
+
     def ir_para_1x(taxa_atual, motivo):
         """Desce direto para 1x (vários comandos seguidos) e para de acelerar."""
         taxa = taxa_atual or 1
@@ -2535,8 +2603,12 @@ def main():
                     pass
 
             if PEDIDOS.pop("ap_ciente", False):
-                ALARME_AP["ativo"] = False
-                registrar("Alarme do piloto automático silenciado.", CINZA)
+                if ALARME_AP["ativo"]:
+                    ALARME_AP["ativo"] = False
+                    registrar("Alarme do piloto automático silenciado.", CINZA)
+                if ALARME_ROTA["ativo"]:
+                    ALARME_ROTA.update(ativo=False, silenciado=True)   # volta a valer depois de retornar à rota
+                    registrar("Alarme de desvio silenciado até voltar à rota.", CINZA)
             while PEDIDOS["acoes"]:                # autobrake / spoilers pedidos pelo tablet
                 acao = PEDIDOS["acoes"].pop(0)
                 evento, texto_acao = ACOES_CABINE[acao]
@@ -2570,6 +2642,7 @@ def main():
             leituras += 1
             ULTIMO["d"] = d
             vigiar_ap(d, e)
+            vigiar_rota(d, e)
             lat_g, lon_g = posicao_graus(d.get("lat"), d.get("lon"))
             evento_diario = DIARIO.atualizar(d.get("chao"), d.get("gs"), lat_g, lon_g,
                                              d.get("tempo_sim"), e.get("aviao"),

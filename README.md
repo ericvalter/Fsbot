@@ -59,6 +59,12 @@ faixa vermelha na janela e no tablet, com bipes, até você tocar em "ciente"; n
 automática o script também desce para 1x e pausa a aceleração. Não alarma no chão nem
 a menos de `AP_SILENCIO_PERTO_NM` (15 NM) do destino, onde é normal desligar para pousar.
 
+**Alarme de desvio da rota** (`VERIFICAR_ROTA`): se o avião ficar mais de
+`DESVIO_ALARME_NM` (2 NM) fora da linha da perna atual do GPS por 10 s, a mesma faixa
+vermelha pisca na janela e no tablet, dizendo quantas milhas e para que lado. "Ciente"
+silencia até o avião voltar para perto da rota. Não vale com o HDG em modo manual (você
+desviando de propósito) nem no chão.
+
 O botão **TAXA AUTOMÁTICA/MANUAL** (janela, tablet ou tecla M) desliga o controle
 da aceleração: em manual o script não manda nenhum comando de taxa (nem ao apertar
 ESC) e você controla a taxa no simulador; HDG, painel e tablet continuam. A ação

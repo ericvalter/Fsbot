@@ -209,7 +209,7 @@
 </style>
 </head>
 <body>
-<div id="alarmeAp" onclick="comando('ap_ciente')">⚠ PILOTO AUTOMÁTICO DESLIGOU <small>toque aqui quando estiver ciente</small></div>
+<div id="alarmeAp" onclick="comando('ap_ciente')"><span id="alarmeTxt">⚠ PILOTO AUTOMÁTICO DESLIGOU</span> <small>toque aqui quando estiver ciente</small></div>
 <div class="tablet">
   <!-- ===== topo ===== -->
   <div class="topo">
@@ -1277,7 +1277,11 @@ function dataUtc(f) {
 
 function desenhar(s) {
   estado = s; const f = s.efb || {};
-  alarmeAp(!!s.ap_alarme);
+  const avisos = [];
+  if (s.ap_alarme) avisos.push("PILOTO AUTOMÁTICO DESLIGOU");
+  if (s.rota_alarme && num(s.rota_xtk)) avisos.push(`${Math.abs(s.rota_xtk).toFixed(1)} NM À ${(s.rota_lado || "").toUpperCase()} DA ROTA`);
+  $("alarmeTxt").textContent = "⚠ " + avisos.join("  ·  ");
+  alarmeAp(avisos.length > 0);
   $("tpTaxa").textContent = s.taxa ? "SIM " + s.taxa + "x" : "SIM --";
   const pot = s.efb && s.efb.potencia, posTxt = pot && pot.posicao && !pot.posicao.includes(" ") ? pot.posicao : "";
   $("tpPot").style.display = posTxt ? "" : "none"; $("tpPot").textContent = posTxt;
