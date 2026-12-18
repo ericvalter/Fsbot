@@ -70,6 +70,10 @@ frações do limite do alarme: até 25% livre, 25–50% no máximo 4x, 50–75% 
 acima de 75% 1x. Se o alarme continuar por `DESVIO_PAUSA_S` (60 s) sem "ciente", o
 script desce para 1x e **pausa o simulador** (`DESVIO_PAUSAR`).
 
+**Alarme de stall** (`VERIFICAR_STALL`): com o aviso de stall do simulador, a faixa
+vermelha mostra "STALL!" com bipes e, na taxa automática, o script desce na hora para 1x
+e pausa a aceleração. Some sozinho 3 s depois que o aviso termina.
+
 O botão **TAXA AUTOMÁTICA/MANUAL** (janela, tablet ou tecla M) desliga o controle
 da aceleração: em manual o script não manda nenhum comando de taxa (nem ao apertar
 ESC) e você controla a taxa no simulador; HDG, painel e tablet continuam. A ação

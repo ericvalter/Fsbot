@@ -105,6 +105,7 @@ AP_SILENCIO_PERTO_NM = 15       # sem alarme a menos de X NM do destino (desliga
 VERIFICAR_ROTA = True           # alarme (PC e tablet) se o avião se afastar muito da rota do GPS
 DESVIO_ALARME_NM = 2.0          # distância lateral da rota (NM) que dispara o alarme
 DESVIO_ALARME_S = 10            # precisa ficar fora por X segundos seguidos
+VERIFICAR_STALL = True          # alarme (PC e tablet) com o aviso de stall; na taxa automática desce já para 1x
 REDUZIR_POR_DESVIO = True       # quanto mais longe da rota, menor a taxa máxima (até 1x)
 DESVIO_PAUSAR = True            # se continuar fora da rota, desce para 1x e PAUSA o simulador
 DESVIO_PAUSA_S = 60             # ... depois de X segundos de alarme sem "ciente"
@@ -315,6 +316,7 @@ LEITURAS_LENTAS = [
     ("trilha_bruto", "GPS_GROUND_MAGNETIC_TRACK"),
     ("alt_alvo", "AUTOPILOT_ALTITUDE_LOCK_VAR"),
     ("ap_bruto", "AUTOPILOT_MASTER"),
+    ("stall_bruto", "STALL_WARNING"),
     ("ap_hdg_lock", "AUTOPILOT_HEADING_LOCK"),     # o A400M não usa o MASTER padrão:
     ("ap_alt_lock", "AUTOPILOT_ALTITUDE_LOCK"),    # vários sinais aumentam a chance
     ("ap_nav_lock", "AUTOPILOT_NAV1_LOCK"),        # de perceber o AP desligando
@@ -377,6 +379,7 @@ def montar_lentas():
         "ap_bruto": ap,
         "ap": None if ap is None else bool(ap),
         "ap_algum": algum_ap(b),
+        "stall": None if b.get("stall_bruto") is None else bool(b.get("stall_bruto")),
         "chao": None if chao is None else bool(chao),
     }
 
@@ -897,7 +900,8 @@ def desenhar(e, d, leituras):
              f"{fmt(d['hdg'], '°', 0).strip()}   |   trilha {fmt(d['trilha'], '°', 0).strip()} "
              f"x CRS {fmt(d['crs'], '°', 0).strip()}{RESET}")
     L.append(f"   AP ligado   : {sim_nao(d.get('ap_algum'))}{'   (obrigatório)' if EXIGIR_AP else ''}"
-             + (f"   {VERMELHO}{NEGRITO}<< AP DESLIGOU! >>{RESET}" if ALARME_AP['ativo'] else ""))
+             + (f"   {VERMELHO}{NEGRITO}<< AP DESLIGOU! >>{RESET}" if ALARME_AP['ativo'] else "")
+             + (f"   {VERMELHO}{NEGRITO}<< STALL! >>{RESET}" if ALARME_STALL['ativo'] else ""))
     xtk = ALARME_ROTA["xtk"]
     if xtk is not None:
         L.append(f"   Fora da rota: {abs(xtk):.1f} NM à {'direita' if xtk > 0 else 'esquerda'}"
@@ -1079,6 +1083,7 @@ for _n in range(1, 10):
 ACOES_CABINE["atc_0"] = ("ATC_MENU_0", "ATC opção 0")
 TAXA_MANUAL = {"sim": False}
 ALARME_AP = {"ativo": False, "desde": None}
+ALARME_STALL = {"ativo": False, "desde": None, "ultimo": None}
 ALARME_ROTA = {"ativo": False, "desde": None, "xtk": None, "lado": None, "silenciado": False,
                "pausou": False}
 
@@ -1154,6 +1159,7 @@ BOOLEANOS = [
     ("Aceleração", "EXIGIR_AP", "Só acelerar com o piloto automático ligado"),
     ("Segurança", "VERIFICAR_AP", "Alarme se o piloto automático desligar"),
     ("Segurança", "VERIFICAR_ROTA", "Alarme se desviar muito da rota"),
+    ("Segurança", "VERIFICAR_STALL", "Alarme de stall (desce para 1x)"),
     ("Segurança", "REDUZIR_POR_DESVIO", "Reduzir a taxa conforme o desvio da rota"),
     ("Segurança", "DESVIO_PAUSAR", "Pausar o MSFS se o desvio continuar"),
 ]
@@ -1329,6 +1335,8 @@ def abrir_janela(trabalho):
 
     def pintar_alarme_ap():
         textos = []
+        if ALARME_STALL["ativo"]:
+            textos.append("STALL!")
         if ALARME_AP["ativo"]:
             textos.append("PILOTO AUTOMÁTICO DESLIGOU")
         if ALARME_ROTA["ativo"] and isinstance(ALARME_ROTA["xtk"], (int, float)):
@@ -2088,6 +2096,7 @@ def estado_para_web(endereco):
         "aviao": e.get("aviao"),
         "pausado": pausado,
         "ap_alarme": ALARME_AP["ativo"], "ap_desde": ALARME_AP["desde"],
+        "stall_alarme": ALARME_STALL["ativo"],
         "rota_alarme": ALARME_ROTA["ativo"], "rota_xtk": ALARME_ROTA["xtk"],
         "rota_lado": ALARME_ROTA["lado"], "rota_pausou": ALARME_ROTA["ativo"] and ALARME_ROTA["pausou"],
         "ap_ligado": (ULTIMO.get("d") or {}).get("ap_algum"),
@@ -2535,6 +2544,23 @@ def main():
         if not TAXA_MANUAL["sim"]:
             ir_para_1x(ler(aq, "SIMULATION_RATE"), "piloto automático desligou")
 
+    def vigiar_stall(d, e):
+        """Aviso de stall do simulador: alarme na hora e 1x; some 3 s depois do aviso acabar."""
+        if not VERIFICAR_STALL:
+            return
+        agora = time.time()
+        if d.get("stall") and not d.get("chao"):
+            ALARME_STALL["ultimo"] = agora
+            if not ALARME_STALL["ativo"]:
+                ALARME_STALL.update(ativo=True, desde=agora)
+                registrar("ATENÇÃO: AVISO DE STALL!", VERMELHO)
+                bipar()
+                if not TAXA_MANUAL["sim"]:
+                    ir_para_1x(ler(aq, "SIMULATION_RATE"), "aviso de stall")
+        elif ALARME_STALL["ativo"] and agora - (ALARME_STALL["ultimo"] or 0) > 3:
+            ALARME_STALL["ativo"] = False
+            registrar("Aviso de stall terminou. Aperte Play para voltar a acelerar.", AMARELO)
+
     def vigiar_rota(d, e):
         """Alarme quando o avião fica mais de DESVIO_ALARME_NM fora da rota por DESVIO_ALARME_S."""
         xtk = desvio_lateral(d)
@@ -2641,6 +2667,8 @@ def main():
                 if ALARME_AP["ativo"]:
                     ALARME_AP["ativo"] = False
                     registrar("Alarme do piloto automático silenciado.", CINZA)
+                if ALARME_STALL["ativo"]:
+                    ALARME_STALL["ativo"] = False
                 if ALARME_ROTA["ativo"]:
                     ALARME_ROTA.update(ativo=False, silenciado=True)   # volta a valer depois de retornar à rota
                     registrar("Alarme de desvio silenciado até voltar à rota.", CINZA)
@@ -2678,6 +2706,7 @@ def main():
             ULTIMO["d"] = d
             vigiar_ap(d, e)
             vigiar_rota(d, e)
+            vigiar_stall(d, e)
             lat_g, lon_g = posicao_graus(d.get("lat"), d.get("lon"))
             evento_diario = DIARIO.atualizar(d.get("chao"), d.get("gs"), lat_g, lon_g,
                                              d.get("tempo_sim"), e.get("aviao"),

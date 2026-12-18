@@ -1278,6 +1278,7 @@ function dataUtc(f) {
 function desenhar(s) {
   estado = s; const f = s.efb || {};
   const avisos = [];
+  if (s.stall_alarme) avisos.push("STALL!");
   if (s.ap_alarme) avisos.push("PILOTO AUTOMÁTICO DESLIGOU");
   if (s.rota_alarme && num(s.rota_xtk)) avisos.push(`${Math.abs(s.rota_xtk).toFixed(1)} NM À ${(s.rota_lado || "").toUpperCase()} DA ROTA`
     + (s.rota_pausou ? " — SIMULADOR PAUSADO" : ""));
