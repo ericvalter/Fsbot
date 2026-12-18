@@ -393,6 +393,7 @@
         <div class="cab"><h1>Checklists</h1><button class="botao" onclick="editarChecklist()" id="ckEditar">Editar</button>
           <button class="botao" onclick="zerarChecklist()">Zerar</button></div>
         <div class="corpo">
+          <div class="abas-lista" id="ckModelo" style="margin-bottom:6px"></div>
           <div class="abas-lista" id="ckAbas"></div>
           <div id="ckItens"></div>
           <div id="ckEdicao" style="display:none">
@@ -1198,10 +1199,87 @@ Luzes ... Ligadas
 Flaps ... Recolhidos
 Transponder ... Standby
 Luzes de pouso ... Desligadas`;
-let ckLista = 0, ckEditando = false;
+const CHECK_A400M = `# Preparação da cabine
+Freio de estacionamento ... Acionado
+Baterias e energia externa ... Ligadas
+IRS 1, 2 e 3 ... NAV (POSITION/IRS)
+MCDU INIT (FROM/TO e CRZ FL) ... Preenchido
+F-PLN (saída, rota, destino) ... Conferido
+FUEL&LOAD (combustível e peso) ... Conferido
+T.O PERF (temperatura, COMPUTATION) ... V1/VR/V2 calculados
+Plano .PLN salvo no EFB ... Para o tablet do Fsbot
+Piloto auxiliar: taxa ... 1x
+# Partida dos motores
+Luzes de navegação e beacon ... Ligadas
+Portas e rampa ... Fechadas
+Motores 1 a 4 ... Partida
+Manetes ... GI (ground idle)
+# Antes do táxi
+Flaps ... 1 (conforme T.O PERF)
+THS (compensador) ... Valor do T.O PERF
+Autobrake ... Conforme
+Controles de voo ... Livres
+Transponder ... Ligado
+Luzes de táxi ... Ligadas
+# Antes da decolagem
+Pista e saída ... Conferidas no F-PLN
+Ground spoilers ... Armados
+Luzes de pouso e strobe ... Ligadas
+A/THR ... Armado
+Manetes ... TOGA
+Velocidades ... V1, VR e V2 conferidas
+# Após a decolagem
+Trem de pouso ... Recolhido
+THR RED (redução) ... Manetes em MCL
+Flaps ... Recolher nas velocidades F
+Piloto automático ... Ligado
+A/THR ... Ativo
+Ground spoilers ... Desarmados
+# Cruzeiro
+Altitude de cruzeiro (CRZ FL) ... Atingida
+Combustível ... Conferido
+Piloto auxiliar ... Acelerar
+# Descida
+Arrival (STAR e aproximação) ... Selecionada
+APPR PERF (vento, OAT, QNH) ... Preenchido
+VAPP e VLS ... Conferidas
+Mínimos (BARO/RADIO) ... Ajustados
+Taxa de simulação ... 1x
+Altímetro ... QNH do destino
+# Aproximação
+Velocidade ... Gerenciada ou selecionada
+Flaps ... Conforme velocidades F
+Trem de pouso ... Embaixo
+Flaps ... FULL
+Ground spoilers ... Armados
+Autobrake ... Ajustado
+Manetes ... MCL com A/THR
+# Pouso
+Velocidade final ... VAPP
+RETARD ... Manetes em FI
+Reverso ... Conforme
+# Após o pouso
+Manetes ... GI
+Flaps ... Recolhidos
+Ground spoilers ... Desarmados
+Luzes de pouso e strobe ... Desligadas
+Transponder ... Standby
+# Corte
+Freio de estacionamento ... Acionado
+Motores ... Cortados
+Beacon ... Desligado
+Baterias ... Desligadas`;
+const CHECK_MODELOS = { a400m: CHECK_A400M, geral: CHECK_PADRAO };
+let ckLista = 0, ckEditando = false, ckEscolha = ler("ck_escolha", "auto");
+function ckModelo() {                 /* qual lista usar: escolha do usuário ou pelo avião carregado */
+  if (ckEscolha !== "auto") return ckEscolha;
+  return estado && /A400/i.test(estado.aviao || "") ? "a400m" : "geral";
+}
+function ckChave(base) { const m = ckModelo(); return m === "geral" ? base : base + "_" + m; }   /* "geral" mantém o que já existia */
+function escolherChecklist(m) { ckEscolha = m; guardar("ck_escolha", m); ckLista = 0; if (ckEditando) editarChecklist(); desenharChecklist(); }
 function listasChecklist() {
   const listas = []; let atual = null;
-  ler("ck_texto", CHECK_PADRAO).split("\n").forEach(l => {
+  ler(ckChave("ck_texto"), CHECK_MODELOS[ckModelo()]).split("\n").forEach(l => {
     l = l.trim(); if (!l) return;
     if (l.startsWith("#")) { atual = { nome: l.slice(1).trim(), itens: [] }; listas.push(atual); return; }
     if (!atual) { atual = { nome: "Lista", itens: [] }; listas.push(atual); }
@@ -1209,10 +1287,12 @@ function listasChecklist() {
   });
   return listas;
 }
-function feitos() { try { return JSON.parse(ler("ck_feitos", "{}")); } catch (e) { return {}; } }
+function feitos() { try { return JSON.parse(ler(ckChave("ck_feitos"), "{}")); } catch (e) { return {}; } }
 function desenharChecklist() {
   const listas = listasChecklist(); if (ckLista >= listas.length) ckLista = 0;
-  const f = feitos();
+  const f = feitos(), m = ckModelo();
+  $("ckModelo").innerHTML = [["auto", "Automático (" + (m === "a400m" ? "A400M" : "geral") + ")"], ["a400m", "A400M"], ["geral", "Geral"]]
+    .map(([k, t]) => `<button class="${ckEscolha === k ? "ativa" : ""}" onclick="escolherChecklist('${k}')">${t}</button>`).join("");
   $("ckAbas").innerHTML = listas.map((l, i) => { const total = l.itens.length, ok = l.itens.filter((_, j) => f[i + ":" + j]).length;
     return `<button class="${i === ckLista ? "ativa" : ""}" onclick="ckLista=${i};desenharChecklist()">${esc(l.nome)} ${ok === total && total ? "✓" : `${ok}/${total}`}</button>`; }).join("");
   const lista = listas[ckLista] || { itens: [] };
@@ -1220,13 +1300,17 @@ function desenharChecklist() {
     <div style="display:flex;align-items:center;gap:12px"><div class="marca">${f[ckLista + ":" + j] ? "✓" : ""}</div><span class="nome">${esc(it.nome)}</span></div>
     <span class="acao">${esc(it.acao)}</span></div>`).join("");
 }
-function marcar(j) { const f = feitos(), k = ckLista + ":" + j; f[k] = !f[k]; guardar("ck_feitos", JSON.stringify(f)); desenharChecklist(); }
-function zerarChecklist() { guardar("ck_feitos", "{}"); desenharChecklist(); }
+function marcar(j) { const f = feitos(), k = ckLista + ":" + j; f[k] = !f[k]; guardar(ckChave("ck_feitos"), JSON.stringify(f));
+  /* lista completa: passa sozinha para a próxima */
+  const listas = listasChecklist(), l = listas[ckLista];
+  if (f[k] && l && l.itens.every((_, i) => f[ckLista + ":" + i]) && ckLista < listas.length - 1) { ckLista++; aviso(l.nome + " ✓"); }
+  desenharChecklist(); }
+function zerarChecklist() { guardar(ckChave("ck_feitos"), "{}"); ckLista = 0; desenharChecklist(); }
 function editarChecklist() { ckEditando = !ckEditando; $("ckEdicao").style.display = ckEditando ? "block" : "none";
   $("ckItens").style.display = ckEditando ? "none" : "block"; $("ckEditar").textContent = ckEditando ? "Fechar" : "Editar";
-  if (ckEditando) $("ckTexto").value = ler("ck_texto", CHECK_PADRAO); }
-function salvarChecklist() { guardar("ck_texto", $("ckTexto").value); guardar("ck_feitos", "{}"); editarChecklist(); desenharChecklist(); aviso("Checklist salvo"); }
-function restaurarChecklist() { $("ckTexto").value = CHECK_PADRAO; }
+  if (ckEditando) $("ckTexto").value = ler(ckChave("ck_texto"), CHECK_MODELOS[ckModelo()]); }
+function salvarChecklist() { guardar(ckChave("ck_texto"), $("ckTexto").value); guardar(ckChave("ck_feitos"), "{}"); editarChecklist(); desenharChecklist(); aviso("Checklist salvo"); }
+function restaurarChecklist() { $("ckTexto").value = CHECK_MODELOS[ckModelo()]; }
 
 /* ================= calculadoras ================= */
 function usarDadosAtuais() { if (!estado) return; if (num(estado.alt)) $("dAtual").value = Math.round(estado.alt);
