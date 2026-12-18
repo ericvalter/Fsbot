@@ -2141,6 +2141,8 @@ def iniciar_servidor_web():
                         self.responder(200, CARTAS.pdf((q.get("id") or [""])[0]), "application/pdf")
                     except Exception as ex:
                         self.responder(404, f"Não consegui abrir a carta: {ex}", "text/plain; charset=utf-8")
+                elif url.path == "/api/pln":
+                    self.responder(200, obter_pln())
                 elif url.path == "/api/diario":
                     self.responder(200, DIARIO.listar())
                 elif url.path == "/api/clima":
@@ -2226,6 +2228,28 @@ def iniciar_servidor_web():
 
 
 SERVIDOR_WEB = {"obj": None}
+PLANO_PLN = {"arquivo": None, "mtime": None, "dados": None, "erro": None}
+
+
+def obter_pln():
+    """Plano .PLN mais recente salvo pelo EFB (pasta planos, Documentos, Área de Trabalho, Downloads)."""
+    pastas = efbd.pastas_de_planos(os.path.dirname(os.path.abspath(__file__)))
+    caminho = efbd.pln_mais_recente(pastas)
+    if not caminho:
+        PLANO_PLN.update(arquivo=None, mtime=None, dados=None,
+                         erro="Nenhum arquivo .PLN encontrado. Salve o plano no EFB do simulador "
+                              "(ícone de disquete) na Área de Trabalho, em Documentos ou na pasta "
+                              "planos do Fsbot.")
+    elif caminho != PLANO_PLN["arquivo"] or os.path.getmtime(caminho) != PLANO_PLN["mtime"]:
+        try:
+            PLANO_PLN.update(arquivo=caminho, mtime=os.path.getmtime(caminho),
+                             dados=efbd.ler_pln(caminho), erro=None)
+        except Exception as ex:
+            PLANO_PLN.update(arquivo=caminho, mtime=os.path.getmtime(caminho), dados=None,
+                             erro=f"Não consegui ler {os.path.basename(caminho)}: {ex}")
+    return {"arquivo": os.path.basename(PLANO_PLN["arquivo"]) if PLANO_PLN["arquivo"] else None,
+            "salvo_em": PLANO_PLN["mtime"], "plano": PLANO_PLN["dados"], "erro": PLANO_PLN["erro"],
+            "pastas": pastas}
 DADOS_BAIXADOS = {"ok": False}
 
 

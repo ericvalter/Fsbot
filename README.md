@@ -32,7 +32,10 @@ Script em Python que se conecta ao MSFS (2020/2024) pelo SimConnect e:
     baixada uma vez na pasta `dados_aeroportos/`
   - **Rota com ou sem SimBrief**: na tela Rota, escolha entre o plano do SimBrief
     (rota completa, perfil vertical, combustível) e o do simulador (GPS do avião:
-    fixo anterior, próximo e destino, com distâncias e tempos, também no mapa)
+    fixo anterior, próximo e destino, com distâncias e tempos, também no mapa). Para ver
+    a rota inteira nesse modo, salve o plano no EFB do simulador como .PLN (na pasta
+    `planos` do Fsbot, Documentos, Área de Trabalho ou Downloads): o tablet lê o
+    arquivo mais recente e mostra todos os fixos
   - **Potência**: manete, N1 e torque de cada motor e autothrottle; marcando uma vez
     as posições (TOGA, MCT/FLEX, MCL, IDLE) de cada avião, o tablet mostra o nome
     da posição atual (também no topo da tela)

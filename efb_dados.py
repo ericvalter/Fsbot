@@ -577,3 +577,112 @@ def extrair_tlr(raiz):
         resultado[nome] = {"condicoes": condicoes,
                            "pista": folhas(escolhida) if escolhida is not None else []}
     return resultado or None
+
+
+# ======================= Plano de voo do MSFS (.PLN) =======================
+import glob as _glob
+import re as _re
+import xml.etree.ElementTree as _ET
+
+_DMS = _re.compile(r"([NSEW])\s*(\d+)\D+(\d+)\D+([\d.]+)")
+
+
+def _grau(texto):
+    m = _DMS.search(texto or "")
+    if not m:
+        return None
+    h, g, mi, s = m.groups()
+    v = int(g) + int(mi) / 60 + float(s) / 3600
+    return -v if h in "SW" else v
+
+
+def _posicao(world):
+    """'N33° 54' 41.20",W84° 31' 0.67",+001068.00' -> (lat, lon, alt_ft)."""
+    partes = (world or "").split(",")
+    if len(partes) < 2:
+        return None, None, None
+    lat, lon = _grau(partes[0]), _grau(partes[1])
+    alt = None
+    if len(partes) > 2:
+        try:
+            alt = float(partes[2])
+        except ValueError:
+            pass
+    return lat, lon, alt
+
+
+def rumo_verdadeiro(lat1, lon1, lat2, lon2):
+    f1, f2, dl = math.radians(lat1), math.radians(lat2), math.radians(lon2 - lon1)
+    y = math.sin(dl) * math.cos(f2)
+    x = math.cos(f1) * math.sin(f2) - math.sin(f1) * math.cos(f2) * math.cos(dl)
+    return (math.degrees(math.atan2(y, x)) + 360) % 360
+
+
+def ler_pln(caminho):
+    """Lê um plano de voo .PLN do MSFS (2020/2024) e devolve origem, destino e fixos."""
+    bruto = open(caminho, "rb").read()
+    for cod in ("utf-8-sig", "utf-16", "cp1252"):
+        try:
+            texto = bruto.decode(cod)
+            if "<" in texto:
+                break
+        except UnicodeDecodeError:
+            continue
+    texto = _re.sub(r"<\?xml[^>]*\?>", "", texto, count=1)
+    raiz = _ET.fromstring(texto)
+    fp = raiz.find(".//FlightPlan.FlightPlan")
+    if fp is None:
+        raise ValueError("não é um plano de voo do MSFS")
+
+    def t(nome):
+        el = fp.find(nome)
+        return el.text.strip() if el is not None and el.text else None
+
+    fixos = []
+    for wp in fp.findall("ATCWaypoint"):
+        lat, lon, alt = _posicao(wp.findtext("WorldPosition"))
+        if lat is None:
+            continue
+        ident = (wp.findtext("ICAO/ICAOIdent") or wp.get("id") or "").strip()
+        fixos.append({"ident": ident, "lat": round(lat, 5), "lon": round(lon, 5),
+                      "alt": alt if alt and alt > 50 else None,
+                      "tipo": (wp.findtext("ATCWaypointType") or "").strip(),
+                      "via": (wp.findtext("ATCAirway") or "").strip() or None,
+                      "procedimento": (wp.findtext("DepartureFP") or wp.findtext("ArrivalFP")
+                                       or wp.findtext("ApproachTypeFP") or "").strip() or None})
+    # pernas, rumos e distância restante até o fim
+    total = 0.0
+    for i, f in enumerate(fixos):
+        if i == 0:
+            f["perna_nm"], f["rumo"] = 0.0, None
+        else:
+            a = fixos[i - 1]
+            f["perna_nm"] = round(distancia_nm(a["lat"], a["lon"], f["lat"], f["lon"]), 1)
+            f["rumo"] = round(rumo_verdadeiro(a["lat"], a["lon"], f["lat"], f["lon"]))
+            total += f["perna_nm"]
+    acumulado = 0.0
+    for f in fixos:
+        acumulado += f["perna_nm"]
+        f["restante_nm"] = round(total - acumulado, 1)
+    cruzeiro = t("CruisingAlt")
+    return {"origem": t("DepartureID"), "destino": t("DestinationID"),
+            "titulo": t("Title"), "cruzeiro_ft": float(cruzeiro) if cruzeiro else None,
+            "tipo_voo": t("FPType"), "fixos": fixos, "distancia_nm": round(total, 1)}
+
+
+def pastas_de_planos(pasta_programa):
+    casa = os.path.expanduser("~")
+    pastas = [os.path.join(pasta_programa, "planos")]
+    for nome in ("Documents", "Documentos", "Desktop", "Área de Trabalho", "Downloads",
+                 os.path.join("OneDrive", "Documents"), os.path.join("OneDrive", "Documentos"),
+                 os.path.join("OneDrive", "Desktop"), os.path.join("OneDrive", "Área de Trabalho")):
+        pastas.append(os.path.join(casa, nome))
+    return [p for p in pastas if os.path.isdir(p)]
+
+
+def pln_mais_recente(pastas):
+    achados = []
+    for p in pastas:
+        achados += _glob.glob(os.path.join(p, "*.pln")) + _glob.glob(os.path.join(p, "*.PLN"))
+    achados = list({os.path.normcase(a): a for a in achados}.values())
+    return max(achados, key=os.path.getmtime) if achados else None
