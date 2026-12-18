@@ -493,6 +493,7 @@
     <div><div class="r">Próximo</div><div class="v rt" id="mWp">---</div></div>
     <div><div class="r">Dist</div><div class="v" id="mWpDist">---</div></div>
     <div><div class="r">ETE</div><div class="v" id="mWpEte">---</div></div>
+    <div title="Distância voada desde a decolagem"><div class="r" id="mVoadoR">Voado</div><div class="v" id="mVoado">---</div></div>
   </div>
   <div class="cron"><span class="t" id="crTempo">00:00:00</span>
     <button id="crPlay" onclick="cronAlternar()">▶</button><button onclick="cronZerar()">↺</button>
@@ -1325,6 +1326,8 @@ function desenhar(s) {
   }
   if (telaAtual === "mapa" || telaAtual === "plano") {
     $("mGs").textContent = fmt(s.gs, 0, " kt"); $("mAlt").textContent = fmt(s.alt, 0, " ft");
+    { const ef = s.efb || {}; $("mVoado").textContent = num(ef.voado_nm) ? fmt(ef.voado_nm, ef.voado_nm < 100 ? 1 : 0, " NM") : "---";
+      $("mVoadoR").textContent = ef.voado_desde && !ef.voado_desde.startsWith("(") ? "Voado desde " + ef.voado_desde : "Voado"; }
     $("mTrk").textContent = fmt(s.trilha, 0, "°"); $("mWp").textContent = s.wp_id || "---";
     $("mWpDist").textContent = fmt(s.wp_dist, 1, " NM"); $("mWpEte").textContent = duracao(s.wp_tempo);
   }

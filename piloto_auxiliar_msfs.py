@@ -2139,6 +2139,8 @@ def estado_para_web(endereco):
             "com1": frequencia_mhz(efb["com1"]), "nav1": frequencia_mhz(efb["nav1"]),
             "combustivel": dados_combustivel(),
             "potencia": dados_potencia(),
+            "voado_nm": (round(DIARIO.voo_atual["distancia_nm"], 1) if DIARIO.voo_atual else None),
+            "voado_desde": (DIARIO.voo_atual or {}).get("origem"),
             "autobrake": b.get("autobrake"), "spoiler_armado": b.get("spoiler_armado"),
             "metar_aviao": efbd.metar_do_aviao(b, dia=b.get("dia_zulu")),
             "data_zulu": ([int(b["ano_zulu"]), int(b["mes_zulu"]), int(b["dia_zulu"])]
