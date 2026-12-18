@@ -1045,7 +1045,11 @@ ACOES_CABINE = {
     "autobrake_menos": ("DECREASE_AUTOBRAKE_CONTROL", "autobrake -1"),
     "spoiler_armar": ("SPOILERS_ARM_ON", "ground spoilers ARMADOS"),
     "spoiler_desarmar": ("SPOILERS_ARM_OFF", "ground spoilers desarmados"),
+    "atc_janela": ("ATC", "janela de ATC abrir/fechar"),
 }
+for _n in range(1, 10):
+    ACOES_CABINE[f"atc_{_n}"] = (f"ATC_MENU_{_n}", f"ATC opção {_n}")
+ACOES_CABINE["atc_0"] = ("ATC_MENU_0", "ATC opção 0")
 TAXA_MANUAL = {"sim": False}    # True = o script não acelera nem desacelera (você controla a taxa)  # pedidos da janela para o laço principal
 ULTIMO = {"d": None}            # últimas leituras, para a janela mostrar
 
@@ -2423,9 +2427,10 @@ def main():
                     registrar(f"COMANDO {evento}: {texto_acao}.", VERDE)
                 except Exception as ex:
                     registrar(f"{evento} não funcionou neste avião ({ex}).", AMARELO)
-                time.sleep(0.15)
-                efb["brutos"]["autobrake"] = ler(aq, "AUTO_BRAKE_SWITCH_CB")      # mostra já o efeito
-                efb["brutos"]["spoiler_armado"] = ler(aq, "SPOILERS_ARMED")
+                if not acao.startswith("atc"):
+                    time.sleep(0.15)
+                    efb["brutos"]["autobrake"] = ler(aq, "AUTO_BRAKE_SWITCH_CB")  # mostra já o efeito
+                    efb["brutos"]["spoiler_armado"] = ler(aq, "SPOILERS_ARMED")
 
             if PEDIDOS["despausar"]:
                 PEDIDOS["despausar"] = False

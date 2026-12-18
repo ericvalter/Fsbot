@@ -180,6 +180,9 @@
   table.tab .n { text-align: right; font-variant-numeric: tabular-nums; }
   table.tab tr.melhor td { background: rgba(43,179,163,.16); font-weight: 700; }
   .atalhos { display: flex; gap: 6px; flex-wrap: wrap; }
+  .atc-botoes { display: grid; grid-template-columns: 2.2fr repeat(10, 1fr); gap: 6px; }
+  .atc-botoes .botao { padding: 12px 0; font-size: 18px; font-weight: 800; }
+  @media (max-width: 900px) { .atc-botoes { grid-template-columns: repeat(5, 1fr); } .atc-botoes .botao:first-child { grid-column: 1/-1; } }
   .rot { color: var(--fraco); font-size: 12px; text-transform: uppercase; letter-spacing: .5px; font-weight: 700; }
   .eventos { font-family: Consolas, "Roboto Mono", monospace; font-size: 13px; max-height: 40vh; overflow-y: auto; }
   .eventos div { padding: 3px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -244,6 +247,12 @@
             <div class="cartao"><h3>Chegada</h3><div class="gr" id="inEta">---</div><div class="dica" id="inEtaInfo"></div></div>
             <div class="cartao"><h3>Vento</h3><div class="gr" id="inVento">---</div><div class="dica" id="inTemp"></div></div>
             <div class="cartao"><h3>Estabilidade</h3><div class="gr" id="inSit">---</div><div class="dica" id="inSitInfo"></div></div>
+            <div class="cartao" style="grid-column:1/-1"><h3>Rádio ATC</h3>
+              <div class="atc-botoes">
+                <button class="botao" onclick="comando('atc_janela')">Abrir / fechar ATC</button>
+                <button class="botao ac" onclick="comando('atc_1')">1</button><button class="botao ac" onclick="comando('atc_2')">2</button><button class="botao ac" onclick="comando('atc_3')">3</button><button class="botao ac" onclick="comando('atc_4')">4</button><button class="botao ac" onclick="comando('atc_5')">5</button><button class="botao ac" onclick="comando('atc_6')">6</button><button class="botao ac" onclick="comando('atc_7')">7</button><button class="botao ac" onclick="comando('atc_8')">8</button><button class="botao ac" onclick="comando('atc_9')">9</button><button class="botao ac" onclick="comando('atc_0')">0</button>
+              </div>
+              <div class="dica" style="margin-top:6px">Toque no número da opção que aparece no menu de ATC do simulador (como as teclas 1, 2, 3… do teclado).</div></div>
           </div>
         </div>
       </section>
