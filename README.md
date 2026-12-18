@@ -65,6 +65,11 @@ vermelha pisca na janela e no tablet, dizendo quantas milhas e para que lado. "C
 silencia até o avião voltar para perto da rota. Não vale com o HDG em modo manual (você
 desviando de propósito) nem no chão.
 
+Antes do alarme, a taxa já cai aos poucos conforme o desvio (`REDUZIR_POR_DESVIO`), em
+frações do limite do alarme: até 25% livre, 25–50% no máximo 4x, 50–75% no máximo 2x,
+acima de 75% 1x. Se o alarme continuar por `DESVIO_PAUSA_S` (60 s) sem "ciente", o
+script desce para 1x e **pausa o simulador** (`DESVIO_PAUSAR`).
+
 O botão **TAXA AUTOMÁTICA/MANUAL** (janela, tablet ou tecla M) desliga o controle
 da aceleração: em manual o script não manda nenhum comando de taxa (nem ao apertar
 ESC) e você controla a taxa no simulador; HDG, painel e tablet continuam. A ação

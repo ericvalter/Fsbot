@@ -105,6 +105,9 @@ AP_SILENCIO_PERTO_NM = 15       # sem alarme a menos de X NM do destino (desliga
 VERIFICAR_ROTA = True           # alarme (PC e tablet) se o avião se afastar muito da rota do GPS
 DESVIO_ALARME_NM = 2.0          # distância lateral da rota (NM) que dispara o alarme
 DESVIO_ALARME_S = 10            # precisa ficar fora por X segundos seguidos
+REDUZIR_POR_DESVIO = True       # quanto mais longe da rota, menor a taxa máxima (até 1x)
+DESVIO_PAUSAR = True            # se continuar fora da rota, desce para 1x e PAUSA o simulador
+DESVIO_PAUSA_S = 60             # ... depois de X segundos de alarme sem "ciente"
 EXIGIR_AP = False               # True = só acelera com o AP ligado.
                                 # O A400M não liga o AUTOPILOT_MASTER padrão, por isso False.
 # Ao desestabilizar: desce direto para 2x. Na volta, sobe por etapas:
@@ -1076,7 +1079,23 @@ for _n in range(1, 10):
 ACOES_CABINE["atc_0"] = ("ATC_MENU_0", "ATC opção 0")
 TAXA_MANUAL = {"sim": False}
 ALARME_AP = {"ativo": False, "desde": None}
-ALARME_ROTA = {"ativo": False, "desde": None, "xtk": None, "lado": None, "silenciado": False}
+ALARME_ROTA = {"ativo": False, "desde": None, "xtk": None, "lado": None, "silenciado": False,
+               "pausou": False}
+
+
+def limite_por_desvio(xtk):
+    """Taxa máxima conforme a distância da rota, em frações do limite do alarme:
+    até 25%: livre | 25–50%: 4x | 50–75%: 2x | acima de 75%: 1x."""
+    if not REDUZIR_POR_DESVIO or not isinstance(xtk, (int, float)) or DESVIO_ALARME_NM <= 0:
+        return None
+    f = abs(xtk) / DESVIO_ALARME_NM
+    if f < 0.25:
+        return None
+    if f < 0.5:
+        return 4
+    if f < 0.75:
+        return 2
+    return 1
 
 
 def desvio_lateral(d):
@@ -1127,6 +1146,7 @@ AJUSTAVEIS = [
     ("Rota (modo HDG)", "TAXA_PERTO_WP", "Taxa máxima perto do waypoint (x)", TAXAS, 1, 32, None),
     ("Chegada", "DISTANCIA_MENU_NM", "Abre o menu a X NM do destino", 1, 0, 500, "dist_destino"),
     ("Segurança", "DESVIO_ALARME_NM", "Alarme se sair da rota mais de (NM)", 0.5, 0.2, 50, None),
+    ("Segurança", "DESVIO_PAUSA_S", "Pausa o MSFS após X s de alarme de rota", 10, 10, 3600, None),
 ]
 BOOLEANOS = [
     ("Rota (modo HDG)", "CORRIGIR_DESVIO", "Corrigir vento e desvio da rota"),
@@ -1134,6 +1154,8 @@ BOOLEANOS = [
     ("Aceleração", "EXIGIR_AP", "Só acelerar com o piloto automático ligado"),
     ("Segurança", "VERIFICAR_AP", "Alarme se o piloto automático desligar"),
     ("Segurança", "VERIFICAR_ROTA", "Alarme se desviar muito da rota"),
+    ("Segurança", "REDUZIR_POR_DESVIO", "Reduzir a taxa conforme o desvio da rota"),
+    ("Segurança", "DESVIO_PAUSAR", "Pausar o MSFS se o desvio continuar"),
 ]
 NAO_SALVAR = {"TAXA_ALTA"}      # depende do avião: vem de TAXA_MAXIMA_POR_AVIAO
 
@@ -2067,7 +2089,7 @@ def estado_para_web(endereco):
         "pausado": pausado,
         "ap_alarme": ALARME_AP["ativo"], "ap_desde": ALARME_AP["desde"],
         "rota_alarme": ALARME_ROTA["ativo"], "rota_xtk": ALARME_ROTA["xtk"],
-        "rota_lado": ALARME_ROTA["lado"],
+        "rota_lado": ALARME_ROTA["lado"], "rota_pausou": ALARME_ROTA["ativo"] and ALARME_ROTA["pausou"],
         "ap_ligado": (ULTIMO.get("d") or {}).get("ap_algum"),
         "manual": TAXA_MANUAL["sim"],
         "taxa": d.get("taxa"), "limite": e.get("limite") or TAXA_ALTA, "perto_wp": e.get("perto_wp"),
@@ -2538,8 +2560,21 @@ def main():
         ALARME_ROTA["lado"] = lado
         if (not ALARME_ROTA["ativo"] and not ALARME_ROTA["silenciado"]
                 and agora - e["rota_fora_desde"] >= DESVIO_ALARME_S):
-            ALARME_ROTA.update(ativo=True, desde=agora)
+            ALARME_ROTA.update(ativo=True, desde=agora, pausou=False)
             registrar(f"ATENÇÃO: {abs(xtk):.1f} NM à {lado} da rota!", VERMELHO)
+            bipar()
+        if (DESVIO_PAUSAR and ALARME_ROTA["ativo"] and not ALARME_ROTA["pausou"]
+                and agora - ALARME_ROTA["desde"] >= DESVIO_PAUSA_S):
+            ALARME_ROTA["pausou"] = True
+            if not TAXA_MANUAL["sim"]:
+                ir_para_1x(ler(aq, "SIMULATION_RATE"), "desvio da rota")
+            try:
+                pausar_sim()
+                registrar(f"COMANDO PAUSE_ON: simulador PAUSADO — {abs(xtk):.1f} NM fora da rota "
+                          f"há mais de {DESVIO_PAUSA_S:.0f} s. Corrija e despause (tecla Pause, "
+                          "botão Despausar ou tablet).", VERMELHO)
+            except Exception as ex:
+                registrar(f"Não consegui pausar o simulador ({ex}).", AMARELO)
             bipar()
 
     def ir_para_1x(taxa_atual, motivo):
@@ -2776,6 +2811,16 @@ def main():
                 registrar(f"Waypoint passado. Liberado até {TAXA_ALTA}x.", VERDE)
             e["perto_wp"] = perto
             limite = min(TAXA_ALTA, TAXA_PERTO_WP) if perto else TAXA_ALTA
+            lim_desvio = limite_por_desvio(ALARME_ROTA["xtk"]) if not d.get("chao") else None
+            if lim_desvio != e.get("lim_desvio"):
+                if lim_desvio is not None and (e.get("lim_desvio") is None or lim_desvio < e["lim_desvio"]):
+                    registrar(f"{abs(ALARME_ROTA['xtk']):.1f} NM fora da rota: taxa máxima {lim_desvio}x.",
+                              AMARELO)
+                elif lim_desvio is None:
+                    registrar("Perto da rota de novo: taxa liberada.", VERDE)
+                e["lim_desvio"] = lim_desvio
+            if lim_desvio is not None:
+                limite = min(limite, lim_desvio)
             e["limite"] = limite
             if TAXA_MANUAL["sim"]:
                 pass                                # modo manual: nenhum comando de taxa
@@ -2820,7 +2865,8 @@ def main():
                             n += 1
                             time.sleep(0.15)
                         e["momento_taxa"] = time.time()
-                        razao = "perto do waypoint" if perto else f"limite de {TAXA_ALTA}x"
+                        razao = ("fora da rota" if lim_desvio is not None and limite == lim_desvio
+                                 else "perto do waypoint" if perto else f"limite de {TAXA_ALTA}x")
                         registrar(f"COMANDO SIM_RATE_DECR x{n}: {taxa:g}x -> {t:g}x ({razao})",
                                   AMARELO)
 
