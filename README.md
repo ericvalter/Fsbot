@@ -43,6 +43,10 @@ Script em Python que se conecta ao MSFS (2020/2024) pelo SimConnect e:
     "METAR do avião" com o clima do simulador, tanques, consumo e autonomia,
     cronômetro (tempo de voo ou real) e camada VOR/NDB no mapa (a partir do zoom 7)
 
+Na janela de aceleração, o botão **TABLET LIGADO/DESLIGADO** liga ou desliga a
+coleta de informações para o tablet (servidor web e leituras extras do simulador).
+Desligado, sobra só o acelerador. A escolha fica salva para a próxima vez.
+
 Taxa máxima por avião: Cessna 172 = 16x, A400M = 8x, demais = 8x
 (`TAXA_MAXIMA_POR_AVIAO`).
 

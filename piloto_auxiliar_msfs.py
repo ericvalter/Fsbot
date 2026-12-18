@@ -1104,6 +1104,8 @@ def carregar_ajustes():
     for nome, chave in (("AISWEB_CHAVE", "aisweb_chave"), ("AISWEB_SENHA", "aisweb_senha")):
         if dados.get(chave):
             globals()[nome] = dados[chave]
+    if "coleta_tablet" in dados:
+        globals()["USAR_WEB"] = bool(dados["coleta_tablet"])
     return aplicados
 
 
@@ -1112,6 +1114,7 @@ def salvar_ajustes():
     dados["simbrief_usuario"] = globals().get("SIMBRIEF_USUARIO", "")
     dados["aisweb_chave"] = globals().get("AISWEB_CHAVE", "")
     dados["aisweb_senha"] = globals().get("AISWEB_SENHA", "")
+    dados["coleta_tablet"] = bool(globals().get("USAR_WEB", True))
     with open(ARQUIVO_AJUSTES, "w", encoding="utf-8") as f:
         json.dump(dados, f, indent=2, ensure_ascii=False)
 
@@ -1171,6 +1174,30 @@ def abrir_janela(trabalho):
     dist_rotulo = tk.Label(barra, textvariable=dist_var, font=("Segoe UI", 22, "bold"),
                            fg="white", bg="#37474f", relief="ridge", bd=4, padx=12)
     dist_rotulo.grid(row=0, column=1, sticky="nsew", ipady=6)
+
+    # liga/desliga a coleta de informações para o tablet
+    def apertar_tablet():
+        if USAR_WEB:
+            desligar_coleta()
+        else:
+            ligar_coleta()
+        pintar_tablet()
+        try:
+            salvar_ajustes()          # lembra a escolha na próxima vez
+        except Exception:
+            pass
+
+    botao_tablet = tk.Button(barra, text="...", font=("Segoe UI", 12, "bold"), fg="white",
+                             activeforeground="white", relief="raised", bd=4, cursor="hand2",
+                             width=11, command=apertar_tablet)
+    botao_tablet.grid(row=0, column=2, sticky="nsew", padx=(8, 0), ipady=6)
+
+    def pintar_tablet():
+        if USAR_WEB:
+            botao_tablet.config(text="TABLET\nLIGADO", bg="#1f7a8c", activebackground="#1f7a8c")
+        else:
+            botao_tablet.config(text="TABLET\nDESLIGADO", bg="#616161", activebackground="#616161")
+    pintar_tablet()
 
     painel = tk.Text(esquerda, width=110, height=46, font=("Consolas", 9),
                      bg="#1e1e1e", fg="#d4d4d4", wrap="none", bd=0,
@@ -1970,7 +1997,44 @@ def iniciar_servidor_web():
         print(f"Tablet: não consegui abrir a porta {PORTA_WEB} ({ex}).")
         return None
     threading.Thread(target=servidor.serve_forever, daemon=True).start()
+    SERVIDOR_WEB["obj"] = servidor
     return endereco
+
+
+SERVIDOR_WEB = {"obj": None}
+DADOS_BAIXADOS = {"ok": False}
+
+
+def ligar_coleta():
+    """Liga o tablet: servidor web + leituras extras do simulador + bases de dados."""
+    global USAR_WEB
+    if SERVIDOR_WEB["obj"] is None:
+        endereco = iniciar_servidor_web()
+        if not endereco:
+            registrar("Tablet: não consegui ligar (porta ocupada?).", VERMELHO)
+            return False
+        ULTIMO["endereco_web"] = endereco
+        registrar(f"Tablet ligado: abra {endereco} no navegador (mesmo Wi-Fi).", VERDE)
+    USAR_WEB = True
+    if not DADOS_BAIXADOS["ok"]:
+        DADOS_BAIXADOS["ok"] = True
+        if SIMBRIEF_USUARIO:
+            threading.Thread(target=obter_plano, args=(True,), daemon=True).start()
+        BASE.carregar_em_segundo_plano()
+        ESPACOS.carregar_em_segundo_plano()
+    return True
+
+
+def desligar_coleta():
+    """Desliga o tablet: para o servidor e as leituras extras (sobra só o acelerador)."""
+    global USAR_WEB
+    USAR_WEB = False
+    servidor, SERVIDOR_WEB["obj"] = SERVIDOR_WEB["obj"], None
+    ULTIMO["endereco_web"] = None
+    if servidor is not None:
+        threading.Thread(target=lambda: (servidor.shutdown(), servidor.server_close()),
+                         daemon=True).start()
+    registrar("Tablet desligado: coleta de informações parada.", AMARELO)
 
 
 # ---------------- Programa principal ----------------
@@ -2021,14 +2085,9 @@ def main():
     registrar("Script iniciado e conectado ao simulador.", VERDE)
     ULTIMO["e"] = e
     if USAR_WEB:
-        endereco = iniciar_servidor_web()
-        if endereco:
-            ULTIMO["endereco_web"] = endereco
-            registrar(f"Tablet: abra {endereco} no navegador (mesmo Wi-Fi).", VERDE)
-        if SIMBRIEF_USUARIO:
-            threading.Thread(target=obter_plano, args=(True,), daemon=True).start()
-        BASE.carregar_em_segundo_plano()
-        ESPACOS.carregar_em_segundo_plano()
+        ligar_coleta()
+    else:
+        registrar("Tablet desligado (ligue pelo botão na janela).", AMARELO)
     registrar(f"Avião: {e['aviao'] or 'não identificado'} -> máximo {TAXA_ALTA}x.", VERDE)
 
     def pedir_pausa():
