@@ -46,6 +46,11 @@ Script em Python que se conecta ao MSFS (2020/2024) pelo SimConnect e:
     "METAR do avião" com o clima do simulador, tanques, consumo e autonomia,
     cronômetro (tempo de voo ou real) e camada VOR/NDB no mapa (a partir do zoom 7)
 
+O botão **TAXA AUTOMÁTICA/MANUAL** (janela, tablet ou tecla M) desliga o controle
+da aceleração: em manual o script não manda nenhum comando de taxa (nem ao apertar
+ESC) e você controla a taxa no simulador; HDG, painel e tablet continuam. A ação
+dos 30 NM do destino continua valendo. A escolha fica salva.
+
 Na janela de aceleração, o botão **TABLET LIGADO/DESLIGADO** liga ou desliga a
 coleta de informações para o tablet (servidor web e leituras extras do simulador).
 Desligado, sobra só o acelerador. A escolha fica salva para a próxima vez.

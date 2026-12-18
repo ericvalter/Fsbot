@@ -767,7 +767,8 @@ def desenhar(e, d, leituras):
     atalho = f" ou {ATALHO_GLOBAL.upper()} no simulador" if e["atalho_ativo"] else ""
     if ULTIMO.get("endereco_web"):
         L.append(f" {VERDE}Tablet: {ULTIMO['endereco_web']}{RESET}")
-    L.append(f" {CINZA}P = pausar/retomar aceleração{atalho}   |   D = despausar o simulador"
+    L.append(f" {CINZA}P = pausar/retomar aceleração{atalho}   |   M = taxa manual/automática"
+             f"   |   D = despausar o simulador"
              f"   |   H = HDG automático"
              f"   |   Ctrl+C = sair{RESET}")
     L.append("")
@@ -885,7 +886,10 @@ def desenhar(e, d, leituras):
              f"arfagem {fmt(d.get('rot_pitch'), '°/s', 2).strip()}   "
              f"(bruto {rr!r} / {rp!r})   acel. vertical {d.get('acel_bruto')!r} ft/s²{RESET}")
     motivo = motivo_instavel(d)
-    if e["pausado"]:
+    if TAXA_MANUAL["sim"]:
+        L.append(f"   Situação    : {AMARELO}{NEGRITO}TAXA MANUAL{RESET} "
+                 f"(o script não muda a taxa — aperte M ou o botão TAXA para o automático)")
+    elif e["pausado"]:
         L.append(f"   Situação    : {AMARELO}{NEGRITO}PAUSADO{RESET} "
                  f"(segurando em {TAXA_PAUSA}x — aperte P ou o botão ▶ ACELERAR)")
     elif motivo:
@@ -959,7 +963,7 @@ def desenhar(e, d, leituras):
         JANELA_ABERTA["avisado"] = True
         print("Piloto auxiliar rodando. O painel está na janela de ajustes"
               + (f" e no tablet ({ULTIMO['endereco_web']})" if ULTIMO.get("endereco_web") else "")
-              + ".\nTeclas aqui no terminal: P = pausar/retomar, D = despausar, "
+              + ".\nTeclas aqui no terminal: P = pausar/retomar, M = taxa manual/automática, D = despausar, "
                 "H = HDG automático, Ctrl+C = sair.", flush=True)
 
 
@@ -1030,7 +1034,8 @@ JANELA_ABERTA = {"sim": False}
 ARQUIVO_AJUSTES = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                "ajustes_piloto.json")
 PARAR = threading.Event()       # avisa o laço principal para encerrar
-PEDIDOS = {"despausar": False, "hdg_auto": False, "alternar_pausa": False}  # pedidos da janela para o laço principal
+PEDIDOS = {"despausar": False, "hdg_auto": False, "alternar_pausa": False, "alternar_manual": False}
+TAXA_MANUAL = {"sim": False}    # True = o script não acelera nem desacelera (você controla a taxa)  # pedidos da janela para o laço principal
 ULTIMO = {"d": None}            # últimas leituras, para a janela mostrar
 
 TAXAS = (1, 2, 4, 8, 16, 32)
@@ -1105,6 +1110,8 @@ def carregar_ajustes():
                         ("CARTO_CHAVE", "carto_chave")):
         if dados.get(chave):
             globals()[nome] = dados[chave]
+    if "taxa_manual" in dados:
+        TAXA_MANUAL["sim"] = bool(dados["taxa_manual"])
     if "coleta_tablet" in dados:
         globals()["USAR_WEB"] = bool(dados["coleta_tablet"])
     return aplicados
@@ -1117,6 +1124,7 @@ def salvar_ajustes():
     dados["aisweb_senha"] = globals().get("AISWEB_SENHA", "")
     dados["carto_chave"] = globals().get("CARTO_CHAVE", "")
     dados["coleta_tablet"] = bool(globals().get("USAR_WEB", True))
+    dados["taxa_manual"] = bool(TAXA_MANUAL["sim"])
     with open(ARQUIVO_AJUSTES, "w", encoding="utf-8") as f:
         json.dump(dados, f, indent=2, ensure_ascii=False)
 
@@ -1193,6 +1201,26 @@ def abrir_janela(trabalho):
                              activeforeground="white", relief="raised", bd=4, cursor="hand2",
                              width=11, command=apertar_tablet)
     botao_tablet.grid(row=0, column=2, sticky="nsew", padx=(8, 0), ipady=6)
+
+    # taxa automática (o script acelera/desacelera) ou manual (não mexe na taxa)
+    def apertar_manual():
+        PEDIDOS["alternar_manual"] = True
+
+    botao_manual = tk.Button(barra, text="...", font=("Segoe UI", 12, "bold"), fg="white",
+                             activeforeground="white", relief="raised", bd=4, cursor="hand2",
+                             width=11, command=apertar_manual)
+    botao_manual.grid(row=0, column=3, sticky="nsew", padx=(8, 0), ipady=6)
+    manual_visto = {"v": None}
+
+    def pintar_manual():
+        if manual_visto["v"] == TAXA_MANUAL["sim"]:
+            return
+        manual_visto["v"] = TAXA_MANUAL["sim"]
+        if TAXA_MANUAL["sim"]:
+            botao_manual.config(text="TAXA\nMANUAL", bg="#546e7a", activebackground="#546e7a")
+        else:
+            botao_manual.config(text="TAXA\nAUTOMÁTICA", bg="#2e7d32", activebackground="#2e7d32")
+    pintar_manual()
 
     def pintar_tablet():
         if USAR_WEB:
@@ -1393,7 +1421,10 @@ def abrir_janela(trabalho):
         pausado = ULTIMO.get("pausado")
         if pausado is not None and pausado != painel_visto["pausado"]:
             painel_visto["pausado"] = pausado
-        if pausado:
+        pintar_manual()
+        if TAXA_MANUAL["sim"]:
+            botao_play.configure(text="✋   TAXA MANUAL", bg="#546e7a", activebackground="#455a64")
+        elif pausado:
             botao_play.configure(text="▶   ACELERAR", bg="#2e9e44", activebackground="#25803a")
         elif pausado is not None:
             botao_play.configure(text="⏸   PAUSAR ACELERAÇÃO", bg="#d98c00",
@@ -1821,6 +1852,8 @@ def estado_para_web(endereco):
     motivo = motivo_instavel(d) if d else None
     if not d:
         situacao, tipo, falta = "aguardando o simulador", "meio", []
+    elif TAXA_MANUAL["sim"]:
+        situacao, tipo, falta = "TAXA MANUAL", "manual", []
     elif pausado:
         situacao, tipo, falta = "PAUSADO", "pausado", []
     elif motivo:
@@ -1846,6 +1879,7 @@ def estado_para_web(endereco):
         "carto_chave": CARTO_CHAVE,
         "aviao": e.get("aviao"),
         "pausado": pausado,
+        "manual": TAXA_MANUAL["sim"],
         "taxa": d.get("taxa"), "limite": e.get("limite") or TAXA_ALTA, "perto_wp": e.get("perto_wp"),
         "situacao": situacao, "situacao_tipo": tipo, "falta": falta,
         "var_bank": d.get("var_bank"), "pico_bank": d.get("pico_bank"),
@@ -2031,6 +2065,7 @@ def iniciar_servidor_web():
             if self.path == "/api/comando":
                 acao = corpo.get("acao")
                 mensagens = {"play_pause": ("alternar_pausa", "Play/Pause enviado"),
+                             "taxa_manual": ("alternar_manual", "Modo da taxa trocado"),
                              "despausar": ("despausar", "Despausar enviado"),
                              "hdg_auto": ("hdg_auto", "HDG automático enviado")}
                 if acao in mensagens:
@@ -2238,6 +2273,8 @@ def main():
                         PEDIDOS["despausar"] = True
                     elif tecla.lower() == "h":
                         PEDIDOS["hdg_auto"] = True
+                    elif tecla.lower() == "m":
+                        PEDIDOS["alternar_manual"] = True
                     elif (tecla == "\x1b" and ESC_DESCE_PARA_1X
                           and time.time() > ESC_PROPRIO_ATE["t"]):
                         e["pedido_esc"] = True
@@ -2246,7 +2283,25 @@ def main():
                 alternar_pausa()
             if PEDIDOS["alternar_pausa"]:          # botão Play/Pause da janela
                 PEDIDOS["alternar_pausa"] = False
-                alternar_pausa()
+                if TAXA_MANUAL["sim"]:
+                    registrar("Taxa em modo MANUAL: o Play/Pause não age. "
+                              "Volte ao automático (botão TAXA ou tecla M).", AMARELO)
+                else:
+                    alternar_pausa()
+            if PEDIDOS["alternar_manual"]:         # botão TAXA (janela/tablet) ou tecla M
+                PEDIDOS["alternar_manual"] = False
+                TAXA_MANUAL["sim"] = not TAXA_MANUAL["sim"]
+                e["estavel_desde"] = None
+                e["preparando_curva"] = False
+                if TAXA_MANUAL["sim"]:
+                    registrar("TAXA MANUAL: o script não acelera nem desacelera mais. "
+                              "Você controla a taxa no simulador.", AMARELO)
+                else:
+                    registrar("TAXA AUTOMÁTICA: o script volta a controlar a aceleração.", VERDE)
+                try:
+                    salvar_ajustes()
+                except Exception:
+                    pass
 
             if PEDIDOS["despausar"]:
                 PEDIDOS["despausar"] = False
@@ -2256,8 +2311,11 @@ def main():
 
             if e["pedido_esc"]:
                 e["pedido_esc"] = False
-                registrar("ESC apertado.", AMARELO)
-                ir_para_1x(ler(aq, "SIMULATION_RATE"), "menu aberto")
+                if TAXA_MANUAL["sim"]:
+                    registrar("ESC apertado (taxa manual: não mexo na taxa).", AMARELO)
+                else:
+                    registrar("ESC apertado.", AMARELO)
+                    ir_para_1x(ler(aq, "SIMULATION_RATE"), "menu aberto")
 
             inicio_leitura = time.time()
             d = escolher_distancia(completar_vs(ler_tudo(aq)))
@@ -2340,7 +2398,8 @@ def main():
                         curva = diferenca(hdg, alvo)
                         taxa = d["taxa"] or 1
                         if (REDUZIR_ANTES_DA_CURVA and curva > CURVA_GRANDE
-                                and taxa > TAXA_SEGURA and not e["pausado"]):
+                                and taxa > TAXA_SEGURA and not e["pausado"]
+                                and not TAXA_MANUAL["sim"]):
                             # curva grande em alta velocidade: reduz primeiro
                             if not e["preparando_curva"]:
                                 registrar(f"Curva de {curva:.0f}° à frente: "
@@ -2396,7 +2455,9 @@ def main():
             e["perto_wp"] = perto
             limite = min(TAXA_ALTA, TAXA_PERTO_WP) if perto else TAXA_ALTA
             e["limite"] = limite
-            if e["pausado"]:
+            if TAXA_MANUAL["sim"]:
+                pass                                # modo manual: nenhum comando de taxa
+            elif e["pausado"]:
                 if (taxa is not None and taxa > TAXA_PAUSA
                         and time.time() - e["momento_taxa"] >= ESPERA_APOS_TAXA):
                     # desce direto até a taxa da pausa
