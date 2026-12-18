@@ -47,6 +47,7 @@ def _num(v):
 # Base de aeroportos (OurAirports)
 # =====================================================================
 ARQUIVOS_OURAIRPORTS = ("airports.csv", "runways.csv", "airport-frequencies.csv")
+ARQUIVOS_OPCIONAIS = ("navaids.csv",)      # se não baixar, o resto funciona igual
 FONTES_OURAIRPORTS = ("https://ourairports.com/data/",
                       "https://davidmegginson.github.io/ourairports-data/")
 TIPOS_UTEIS = {"large_airport", "medium_airport", "small_airport", "seaplane_base"}
@@ -70,6 +71,7 @@ class BaseAeroportos:
         self.lista = []            # para busca do mais próximo
         self.pistas = {}           # ident -> [pistas]
         self.frequencias = {}      # ident -> [frequências]
+        self.navaids = []          # VOR, NDB, DME…
         self._trava = threading.Lock()
 
     # ---- carga ----
@@ -78,7 +80,7 @@ class BaseAeroportos:
 
     def _garantir_arquivos(self):
         os.makedirs(self.pasta, exist_ok=True)
-        for nome in ARQUIVOS_OURAIRPORTS:
+        for nome in ARQUIVOS_OURAIRPORTS + ARQUIVOS_OPCIONAIS:
             caminho = os.path.join(self.pasta, nome)
             velho = (not os.path.exists(caminho) or
                      time.time() - os.path.getmtime(caminho) > self.dias_validade * 86400)
@@ -98,7 +100,7 @@ class BaseAeroportos:
                     break
                 except Exception as ex:
                     ultimo_erro = ex
-            if ultimo_erro and not os.path.exists(caminho):
+            if ultimo_erro and not os.path.exists(caminho) and nome not in ARQUIVOS_OPCIONAIS:
                 raise RuntimeError(f"não consegui baixar {nome}: {ultimo_erro}")
 
     def carregar(self):
@@ -140,10 +142,34 @@ class BaseAeroportos:
                     freqs.setdefault((r.get("airport_ident") or "").upper(), []).append({
                         "tipo": r.get("type") or "", "descricao": r.get("description") or "",
                         "mhz": _num(r.get("frequency_mhz"))})
+            navaids = []
+            caminho_nav = os.path.join(self.pasta, "navaids.csv")
+            if os.path.exists(caminho_nav):
+                with open(caminho_nav, encoding="utf-8") as f:
+                    for r in csv.DictReader(f):
+                        lat, lon = _num(r.get("latitude_deg")), _num(r.get("longitude_deg"))
+                        khz = _num(r.get("frequency_khz"))
+                        tipo = (r.get("type") or "").upper()
+                        if lat is None or lon is None or not tipo:
+                            continue
+                        eh_vhf = tipo in ("VOR", "VOR-DME", "VORTAC", "DME", "TACAN")
+                        if eh_vhf and khz and khz > 10000:
+                            freq, unidade = round(khz / 1000, 2), "MHz"     # 115300 kHz -> 115.30 MHz
+                        elif eh_vhf and khz and 100 <= khz < 140:
+                            freq, unidade = khz, "MHz"                      # já veio em MHz
+                        else:
+                            freq, unidade = khz, "kHz"                      # NDB
+                        navaids.append({"ident": r.get("ident"), "nome": (r.get("name") or "").title(),
+                                        "tipo": tipo, "lat": lat, "lon": lon,
+                                        "freq": freq, "unidade": unidade,
+                                        "dme_canal": r.get("dme_channel") or None,
+                                        "aeroporto": r.get("associated_airport") or None})
+            navaids.sort(key=lambda n: n["lat"])
             for codigo, a in iatas.items():           # GRU, SDU… (sem sobrepor ICAO)
                 aeroportos.setdefault(codigo, a)
             with self._trava:
                 self.aeroportos, self.lista, self.pistas, self.frequencias = aeroportos, lista, pistas, freqs
+                self.navaids = navaids
             self.estado = "pronta"
             self.erro = None
         except Exception as ex:
@@ -170,6 +196,25 @@ class BaseAeroportos:
         if not melhor:
             return None, None
         return melhor, distancia_nm(lat, lon, melhor["lat"], melhor["lon"])
+
+    def navaids_na_area(self, sul, oeste, norte, leste, limite=400):
+        """VOR/NDB dentro do retângulo (graus). Lista ordenada por latitude: busca binária."""
+        if not self.pronta or not self.navaids:
+            return []
+        import bisect
+        lats = getattr(self, "_lats_nav", None)
+        if lats is None or len(lats) != len(self.navaids):
+            lats = self._lats_nav = [n["lat"] for n in self.navaids]
+        i0, i1 = bisect.bisect_left(lats, sul), bisect.bisect_right(lats, norte)
+        cruza = oeste > leste                       # área atravessando 180°
+        saida = []
+        for n in self.navaids[i0:i1]:
+            dentro = (n["lon"] >= oeste or n["lon"] <= leste) if cruza else (oeste <= n["lon"] <= leste)
+            if dentro:
+                saida.append(n)
+                if len(saida) >= limite:
+                    break
+        return saida
 
     def buscar(self, codigo, vento_dir=None, vento_kt=None):
         """Dados completos de um aeroporto, com componentes de vento por cabeceira."""

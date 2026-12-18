@@ -34,7 +34,7 @@ Script em Python que se conecta ao MSFS (2020/2024) pelo SimConnect e:
   - Também: perfil vertical da rota com o avião, vento previsto por fixo, dados de
     decolagem e pouso do SimBrief (Runway Analysis), METAR/TAF em português,
     "METAR do avião" com o clima do simulador, tanques, consumo e autonomia,
-    cronômetro (tempo de voo ou real) no mapa
+    cronômetro (tempo de voo ou real) e camada VOR/NDB no mapa (a partir do zoom 7)
 
 Taxa máxima por avião: Cessna 172 = 16x, A400M = 8x, demais = 8x
 (`TAXA_MAXIMA_POR_AVIAO`).

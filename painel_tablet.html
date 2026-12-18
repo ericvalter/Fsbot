@@ -111,6 +111,10 @@
     display: flex; align-items: center; justify-content: center; border: 1px solid #2b3847; }
   .ferramentas button.on { background: var(--acento); color: #04110f; }
   .ferramentas svg { width: 22px; height: 22px; }
+  .nav-rot { background: rgba(8,12,17,.85) !important; border: 1px solid #2b3847 !important; color: #cfe3ff !important;
+    font: 700 11px Consolas, monospace !important; padding: 1px 5px !important; box-shadow: none !important; }
+  .nav-rot::before { display: none !important; }
+  .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: #18212b; color: #e7edf4; }
   .escala-nada { position: absolute; z-index: 400; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--fraco); padding: 20px; text-align: center; }
 
   /* ---------- plano: lista + mapa ---------- */
@@ -436,6 +440,7 @@
   <div class="ferramentas">
     <button id="btSeguir" class="on" title="Centralizar no avião" onclick="alternarSeguir()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
     <button id="btRota" title="Mostrar rota inteira" onclick="verRotaInteira()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M7.5 16.5l9-9"/></svg></button>
+    <button id="btNav" title="VOR / NDB" onclick="alternarNavaids()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9z"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/></svg></button>
     <button id="btMapa" title="Tipo de mapa" onclick="trocarFundo()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg></button>
   </div>
 </div>
@@ -513,10 +518,48 @@ function iniciarMapa() {
   rastro = L.polyline([], { color: "#4aa8ff", weight: 3, opacity: .9 }).addTo(mapa);
   linhaWp = L.polyline([], { color: "#ff5fd2", weight: 2, dashArray: "6 6" }).addTo(mapa);
   mapa.on("dragstart", () => { seguir = false; $("btSeguir").classList.remove("on"); });
+  navCamada = L.layerGroup().addTo(mapa);
+  mapa.on("moveend", () => { if (navLigado) carregarNavaids(); });
+  $("btNav").classList.toggle("on", navLigado);
+  if (navLigado) carregarNavaids();
   desenharRota();
 }
 function aplicarFundo() { if (!mapa) return; if (fundo) mapa.removeLayer(fundo);
   const [u, a] = FUNDOS[fundoIdx % FUNDOS.length]; fundo = L.tileLayer(u, { maxZoom: 18, attribution: a }).addTo(mapa); fundo.bringToBack(); }
+/* ---- camada VOR / NDB ---- */
+let navCamada = null, navLigado = ler("navaids", "1") === "1", navPedido = 0;
+const COR_NAV = { VOR: "#4fc3f7", "VOR-DME": "#4fc3f7", VORTAC: "#4fc3f7", TACAN: "#8fa8bf", DME: "#8fa8bf",
+                  NDB: "#e9a23b", "NDB-DME": "#e9a23b" };
+function iconeNav(t) {
+  const cor = COR_NAV[t] || "#9fb0c2";
+  const forma = t.startsWith("NDB")
+    ? `<circle cx="9" cy="9" r="6.5" fill="none" stroke="${cor}" stroke-width="2" stroke-dasharray="2 2"/><circle cx="9" cy="9" r="2" fill="${cor}"/>`
+    : (t === "DME" || t === "TACAN") ? `<rect x="3" y="3" width="12" height="12" fill="none" stroke="${cor}" stroke-width="2"/><circle cx="9" cy="9" r="1.8" fill="${cor}"/>`
+    : `<path d="M9 1.5l6.5 3.75v7.5L9 16.5l-6.5-3.75v-7.5z" fill="none" stroke="${cor}" stroke-width="2"/><circle cx="9" cy="9" r="1.8" fill="${cor}"/>`;
+  return L.divIcon({ className: "", iconSize: [18, 18], iconAnchor: [9, 9], html: `<svg width="18" height="18" viewBox="0 0 18 18">${forma}</svg>` });
+}
+function alternarNavaids() {
+  navLigado = !navLigado; guardar("navaids", navLigado ? "1" : "0"); $("btNav").classList.toggle("on", navLigado);
+  if (navLigado) carregarNavaids(); else if (navCamada) navCamada.clearLayers();
+}
+async function carregarNavaids() {
+  if (!mapa || !navCamada) return;
+  if (mapa.getZoom() < 7) { navCamada.clearLayers(); return; }     // longe demais: seriam milhares
+  const b = mapa.getBounds(), meu = ++navPedido;
+  try {
+    const j = await (await fetch(`/api/navaids?s=${b.getSouth()}&w=${b.getWest()}&n=${b.getNorth()}&e=${b.getEast()}`, { cache: "no-store" })).json();
+    if (meu !== navPedido) return;                                  // chegou uma resposta mais nova
+    navCamada.clearLayers();
+    const rotulos = mapa.getZoom() >= 9;
+    j.navaids.forEach(n => {
+      const freq = n.unidade === "MHz" ? Number(n.freq).toFixed(2) + " MHz" : Math.round(n.freq) + " kHz";
+      const m = L.marker([n.lat, n.lon], { icon: iconeNav(n.tipo), zIndexOffset: -100 })
+        .bindPopup(`<b>${esc(n.ident)}</b> · ${esc(n.tipo)}<br>${esc(n.nome)}<br>${freq}${n.dme_canal ? " · DME " + esc(n.dme_canal) : ""}${n.aeroporto ? "<br>Aeroporto: " + esc(n.aeroporto) : ""}`);
+      if (rotulos) m.bindTooltip(`${n.ident} ${freq.replace(" MHz", "").replace(" kHz", "")}`, { permanent: true, direction: "right", offset: [8, 0], className: "nav-rot" });
+      m.addTo(navCamada);
+    });
+  } catch (e) {}
+}
 function trocarFundo() { fundoIdx = (fundoIdx + 1) % FUNDOS.length; guardar("fundo", fundoIdx); aplicarFundo(); }
 function alternarSeguir() { seguir = !seguir; $("btSeguir").classList.toggle("on", seguir); if (seguir && estado) atualizarMapa(estado, true); }
 function verRotaInteira() { if (!mapa || !rotaLinha || !rotaLinha.getLatLngs().length) return aviso("Carregue um plano do SimBrief");

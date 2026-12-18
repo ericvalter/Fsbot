@@ -1868,6 +1868,14 @@ def iniciar_servidor_web():
                     q = parse_qs(url.query)
                     self.responder(200, info_aeroporto((q.get("icao") or [""])[0],
                                                        perto="perto" in q))
+                elif url.path == "/api/navaids":
+                    q = parse_qs(url.query)
+                    try:
+                        caixa = [float((q.get(k) or ["x"])[0]) for k in ("s", "w", "n", "e")]
+                    except ValueError:
+                        caixa = None
+                    self.responder(200, {"estado_base": BASE.estado,
+                                         "navaids": BASE.navaids_na_area(*caixa) if caixa else []})
                 elif url.path == "/api/diario":
                     self.responder(200, DIARIO.listar())
                 elif url.path == "/api/clima":
