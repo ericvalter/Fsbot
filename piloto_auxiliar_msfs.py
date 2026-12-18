@@ -286,14 +286,39 @@ def escolher_distancia(d):
             and isinstance(d["lat"], (int, float)) and isinstance(d["lon"], (int, float))):
         d["dist_coord"] = distancia_nm(d["lat"], d["lon"], DESTINO_LAT, DESTINO_LON)
     d["dist_plano"] = distancia_pelo_plano(d) if plano["dados"] else None
+    pln = PLANO_PLN.get("dados")
+    d["dist_pln"] = distancia_pelo_pln(d, pln) if pln else None
+    if not d.get("destino_id") and pln and pln.get("destino"):
+        d["destino_id"] = pln["destino"]                 # o A400M não informa o destino ao GPS
+    # SimBrief de outro voo não vale: com .PLN de destino diferente, fica o .PLN
+    simbrief_ok = d["dist_plano"] is not None and not (
+        pln and d["dist_pln"] is not None
+        and (plano["dados"] or {}).get("destino") not in (None, pln.get("destino")))
     fonte = FONTE_DISTANCIA
     if fonte == "auto":
-        fonte = ("plano" if d["dist_plano"] is not None else
+        fonte = ("plano" if simbrief_ok else
+                 "pln" if d["dist_pln"] is not None else
                  "coordenadas" if d["dist_coord"] is not None else "ete")
     d["fonte_dist"] = fonte
-    d["dist_destino"] = {"plano": d["dist_plano"], "coordenadas": d["dist_coord"],
+    d["dist_destino"] = {"plano": d["dist_plano"], "pln": d["dist_pln"], "coordenadas": d["dist_coord"],
                          "ete": d["dist_ete"], "alvo": d["dist_alvo"]}.get(fonte)
     return d
+
+
+def distancia_pelo_pln(d, pln):
+    """Distância até o destino pela rota do .PLN: até o próximo fixo + o que falta depois dele."""
+    fixos = pln.get("fixos") or []
+    if not fixos:
+        return None
+    prox = (d.get("prox_id") or "").upper()
+    if prox and isinstance(d.get("prox_dist"), (int, float)):
+        for f in fixos:
+            if (f.get("ident") or "").upper() == prox:
+                return d["prox_dist"] + f["restante_nm"]
+    lat, lon = posicao_graus(d.get("lat"), d.get("lon"))
+    if isinstance(lat, (int, float)) and isinstance(lon, (int, float)):
+        return distancia_nm(lat, lon, fixos[-1]["lat"], fixos[-1]["lon"])
+    return None
 
 
 def texto(v):
@@ -629,7 +654,7 @@ def o_que_falta(d):
         elif (abs(valor) if absoluto else valor) >= limite:
             falta.append(f"{nome} {fmt_v.format(valor)} (precisa < {limite:g})")
 
-    if EXIGIR_AP and not d["ap"]:
+    if EXIGIR_AP and not (d.get("ap_algum") or d["ap"]):
         falta.append("AP desligado")
     if d["chao"] is None:
         falta.append("chão sem leitura")
@@ -653,7 +678,7 @@ def motivo_instavel(d):
         return "sem dados"
     if d["vs"] is None:
         return None  # VS ainda calculando: não mexe na taxa (fica "intermediária")
-    if EXIGIR_AP and not d["ap"]:
+    if EXIGIR_AP and not (d.get("ap_algum") or d["ap"]):
         return "AP desligado"
     if d["chao"]:
         return "no chão"
@@ -2706,6 +2731,12 @@ def main():
             e["ciclo"] = time.time() - inicio_leitura
             leituras += 1
             ULTIMO["d"] = d
+            if time.time() - e.get("pln_visto", 0) > 20:     # plano salvo pelo EFB (destino/distância)
+                e["pln_visto"] = time.time()
+                try:
+                    obter_pln()
+                except Exception:
+                    pass
             vigiar_ap(d, e)
             vigiar_rota(d, e)
             vigiar_stall(d, e)
@@ -2883,7 +2914,7 @@ def main():
                                   f"(instável: {motivo})", VERMELHO)
                         registrar(f"   valores: {detalhe_instabilidade(d)}", CINZA)
                     elif (taxa < TAXA_SEGURA and not d["chao"]
-                          and (d["ap"] or not EXIGIR_AP)):
+                          and (d.get("ap_algum") or d["ap"] or not EXIGIR_AP)):
                         mudar_taxa(True, f"subindo até {TAXA_SEGURA}x")
 
                 elif taxa > limite:
