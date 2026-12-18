@@ -83,7 +83,7 @@
   .botao.ic { padding: 9px 11px; display: inline-flex; align-items: center; }
   .botao.ic svg { width: 20px; height: 20px; }
   .botao:active { filter: brightness(1.3); }
-  input[type=text], input[type=number], textarea { background: #0c1218; color: var(--texto); border: 1px solid var(--borda);
+  input[type=text], input[type=password], input[type=number], textarea { background: #0c1218; color: var(--texto); border: 1px solid var(--borda);
     border-radius: 9px; padding: 10px 12px; font-size: 16px; width: 100%; font-family: inherit; user-select: text; }
   .barra { height: 8px; border-radius: 4px; background: #263241; margin: 2px 0 9px; overflow: hidden; }
   .barra > div { height: 100%; width: 0; border-radius: 4px; transition: width .3s, background .3s; }
@@ -177,6 +177,7 @@
   table.tab .n { text-align: right; font-variant-numeric: tabular-nums; }
   table.tab tr.melhor td { background: rgba(43,179,163,.16); font-weight: 700; }
   .atalhos { display: flex; gap: 6px; flex-wrap: wrap; }
+  .rot { color: var(--fraco); font-size: 12px; text-transform: uppercase; letter-spacing: .5px; font-weight: 700; }
   .eventos { font-family: Consolas, "Roboto Mono", monospace; font-size: 13px; max-height: 40vh; overflow-y: auto; }
   .eventos div { padding: 3px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .eventos .hora { color: var(--fraco); margin-right: 8px; }
@@ -212,6 +213,7 @@
       <button data-app="mapa" title="Mapa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/></svg></button>
       <button data-app="clima" title="Clima"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 17h10a4 4 0 0 0 0-8 6 6 0 0 0-11.5 1.5A3.3 3.3 0 0 0 7 17z"/><path d="M9 21l1-2M13 21l1-2"/></svg></button>
       <button data-app="aeroportos" title="Aeroportos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20h16"/><path d="M12 4v16"/><path d="M8 8h8"/><path d="M6 14l6-2 6 2"/></svg></button>
+      <button data-app="cartas" title="Cartas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 17l3-6 3 6M10 15h4"/></svg></button>
       <button data-app="aeronave" title="Aeronave"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c.8 0 1.3.9 1.3 2.2v5.3l7.7 4.3v2l-7.7-2.2v4.3l2.2 1.6V21L12 20l-3.5 1v-1.5l2.2-1.6v-4.3L3 15.8v-2l7.7-4.3V4.2C10.7 2.9 11.2 2 12 2z"/></svg></button>
       <div class="sep"></div>
       <button data-app="checklists" title="Checklists"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17"/><path d="M11 6h9M11 12h9M11 18h9"/></svg></button>
@@ -320,6 +322,18 @@
           <div class="atalhos" id="apAtalhos" style="margin-bottom:10px"></div>
           <div class="erro" id="apErro"></div>
           <div id="apConteudo"><div class="dica">Escolha um aeroporto acima ou digite o código.</div></div>
+        </div>
+      </section>
+
+      <!-- ===== CARTAS (AISWEB / DECEA) ===== -->
+      <section class="tela" id="t-cartas">
+        <div class="cab"><h1>Cartas</h1>
+          <div class="sb" style="flex:0 1 260px"><input type="text" id="caCodigo" placeholder="ICAO (Brasil)" autocomplete="off"
+            onkeydown="if(event.key==='Enter')buscarCartas()"><button class="botao ac" onclick="buscarCartas()">Buscar</button></div></div>
+        <div class="corpo">
+          <div class="atalhos" id="caAtalhos" style="margin-bottom:10px"></div>
+          <div class="erro" id="caErro"></div>
+          <div id="caConteudo"><div class="dica">Cartas oficiais do DECEA (AISWEB) para aeródromos brasileiros.</div></div>
         </div>
       </section>
 
@@ -440,6 +454,7 @@
   <div class="ferramentas">
     <button id="btSeguir" class="on" title="Centralizar no avião" onclick="alternarSeguir()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
     <button id="btRota" title="Mostrar rota inteira" onclick="verRotaInteira()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M7.5 16.5l9-9"/></svg></button>
+    <button id="btEsp" title="Espaços aéreos (Brasil)" onclick="alternarEspacos()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 7l7-3 9 4-2 10-8 2-6-5z" stroke-dasharray="3 2"/><path d="M9 10l5-1 1 5-5 1z"/></svg></button>
     <button id="btNav" title="VOR / NDB" onclick="alternarNavaids()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9z"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/></svg></button>
     <button id="btMapa" title="Tipo de mapa" onclick="trocarFundo()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg></button>
   </div>
@@ -478,6 +493,7 @@ function abrir(nome) {
   if (nome === "calc" && estado && !$("dAtual").value) usarDadosAtuais();
   if (nome === "aeroportos") { desenharAtalhos(); if (!apAtual) buscarAeroporto(planoAtual ? planoAtual.destino : null, !planoAtual); }
   if (nome === "diario") carregarDiario();
+  if (nome === "cartas" && !caAtual) buscarCartas(planoAtual ? planoAtual.destino : "");
   if (estado) desenhar(estado);
 }
 function modoDivisao(m) { $("dividido").className = "dividido " + m; guardar("divisao", m); setTimeout(() => mapa && mapa.invalidateSize(), 60); }
@@ -518,6 +534,10 @@ function iniciarMapa() {
   rastro = L.polyline([], { color: "#4aa8ff", weight: 3, opacity: .9 }).addTo(mapa);
   linhaWp = L.polyline([], { color: "#ff5fd2", weight: 2, dashArray: "6 6" }).addTo(mapa);
   mapa.on("dragstart", () => { seguir = false; $("btSeguir").classList.remove("on"); });
+  espCamada = L.layerGroup().addTo(mapa);
+  mapa.on("moveend", () => { if (espLigado) carregarEspacos(); });
+  $("btEsp").classList.toggle("on", espLigado);
+  if (espLigado) carregarEspacos();
   navCamada = L.layerGroup().addTo(mapa);
   mapa.on("moveend", () => { if (navLigado) carregarNavaids(); });
   $("btNav").classList.toggle("on", navLigado);
@@ -526,6 +546,43 @@ function iniciarMapa() {
 }
 function aplicarFundo() { if (!mapa) return; if (fundo) mapa.removeLayer(fundo);
   const [u, a] = FUNDOS[fundoIdx % FUNDOS.length]; fundo = L.tileLayer(u, { maxZoom: 18, attribution: a }).addTo(mapa); fundo.bringToBack(); }
+/* ---- camada de espaços aéreos (DECEA) ---- */
+let espCamada = null, espLigado = ler("espacos", "1") === "1", espPedido = 0;
+const ESTILO_ESP = {
+  TMA: { color: "#5b9bd5", weight: 1.5, fillOpacity: .05 },
+  FIZ: { color: "#8fa8bf", weight: 1.2, fillOpacity: .03, dashArray: "6 4" },
+  CTR: { color: "#b07cf0", weight: 1.8, fillOpacity: .07, dashArray: "8 5" },
+  ATZ: { color: "#4cc38a", weight: 1.5, fillOpacity: .06, dashArray: "3 4" },
+  D:   { color: "#e9c43b", weight: 1.4, fillOpacity: .08 },
+  R:   { color: "#e9873b", weight: 1.6, fillOpacity: .10 },
+  P:   { color: "#ff4d4d", weight: 2,   fillOpacity: .14 },
+};
+const NOME_ESP = { TMA: "Área de controle terminal", FIZ: "Zona de informação de voo", CTR: "Zona de controle",
+  ATZ: "Zona de tráfego de aeródromo", D: "Área perigosa", R: "Área restrita", P: "Área proibida" };
+function alternarEspacos() {
+  espLigado = !espLigado; guardar("espacos", espLigado ? "1" : "0"); $("btEsp").classList.toggle("on", espLigado);
+  if (espLigado) carregarEspacos(); else if (espCamada) espCamada.clearLayers();
+}
+async function carregarEspacos() {
+  if (!mapa || !espCamada) return;
+  if (mapa.getZoom() < 5) { espCamada.clearLayers(); return; }
+  const b = mapa.getBounds(), meu = ++espPedido;
+  try {
+    const j = await (await fetch(`/api/espacos?s=${b.getSouth()}&w=${b.getWest()}&n=${b.getNorth()}&e=${b.getEast()}`, { cache: "no-store" })).json();
+    if (meu !== espPedido) return;
+    espCamada.clearLayers();
+    if (j.estado === "erro" && !j.espacos.length) { aviso("Espaços aéreos: " + (j.erro || "não baixaram")); return; }
+    j.espacos.forEach(c => {
+      const est = Object.assign({ fillColor: (ESTILO_ESP[c.tipo] || {}).color }, ESTILO_ESP[c.tipo] || { color: "#9fb0c2", weight: 1 });
+      const titulo = c.tipo === "R" || c.tipo === "P" || c.tipo === "D" ? c.ident : `${c.tipo} ${c.nome}`;
+      L.polygon(c.aneis, est).bindPopup(
+        `<b>${esc(titulo)}</b><br>${esc(NOME_ESP[c.tipo] || c.tipo)}${c.tipo.length === 1 && c.nome ? " · " + esc(c.nome) : ""}` +
+        `<br>${esc(c.inferior)} → ${esc(c.superior)}${c.fir ? "<br>FIR " + esc(c.fir) : ""}${c.obs ? "<br><small>" + esc(c.obs) + "</small>" : ""}`
+      ).addTo(espCamada);
+    });
+  } catch (e) {}
+}
+
 /* ---- camada VOR / NDB ---- */
 let navCamada = null, navLigado = ler("navaids", "1") === "1", navPedido = 0;
 const COR_NAV = { VOR: "#4fc3f7", "VOR-DME": "#4fc3f7", VORTAC: "#4fc3f7", TACAN: "#8fa8bf", DME: "#8fa8bf",
@@ -728,6 +785,62 @@ function svgPerfil(p, s) {
     <line x1="${m.e}" y1="${H - m.b}" x2="${W - m.d}" y2="${H - m.b}" stroke="#2b3847"/>
     ${rotulos}${aviao}</svg>
     <div class="dica" style="display:flex;justify-content:space-between"><span>teto do gráfico ${Math.round(altMax / 100) * 100} ft · vento previsto em cima (direção/nós)</span><span>${fmt(total, 0, " NM")}</span></div>`;
+}
+
+/* ================= cartas (AISWEB) ================= */
+let caAtual = null, caFiltro = "";
+async function buscarCartas(codigo) {
+  const icao = (codigo ?? $("caCodigo").value ?? "").trim().toUpperCase();
+  $("caCodigo").value = icao;
+  $("caErro").textContent = "";
+  if (!icao) { $("caConteudo").innerHTML = `<div class="dica">Digite o código ICAO de um aeródromo brasileiro (ex.: SBGR).</div>`; return; }
+  $("caConteudo").innerHTML = `<div class="dica">Consultando a AISWEB…</div>`;
+  try {
+    const j = await (await fetch("/api/cartas?icao=" + encodeURIComponent(icao), { cache: "no-store" })).json();
+    caAtual = j; caFiltro = "";
+    desenharCartas();
+  } catch (e) { $("caErro").textContent = "Sem resposta do PC."; }
+}
+function desenharCartas() {
+  const j = caAtual; if (!j) return;
+  const at = [["Origem", j.origem], ["Destino", j.destino], ["Alternado", j.alternado]].filter(x => x[1]);
+  $("caAtalhos").innerHTML = at.map(([t, c]) => `<button class="botao" onclick="buscarCartas('${esc(c)}')">${esc(t)} ${esc(c)}</button>`).join("")
+    + `<button class="botao" onclick="mostrarChaveAisweb()">Chave AISWEB</button>`;
+  if (j.erro === "sem_chave") { mostrarChaveAisweb(); return; }
+  $("caErro").textContent = j.erro || "";
+  if (!j.cartas.length) { $("caConteudo").innerHTML = ""; return; }
+  const tipos = [...new Set(j.cartas.map(c => c.tipo))];
+  const abas = `<div class="abas-lista"><button class="${caFiltro ? "" : "ativa"}" onclick="caFiltro='';desenharCartas()">Todas (${j.cartas.length})</button>` +
+    tipos.map(t => `<button class="${caFiltro === t ? "ativa" : ""}" onclick="caFiltro='${esc(t)}';desenharCartas()">${esc(t)}</button>`).join("") + `</div>`;
+  let grupo = "", html = "";
+  j.cartas.filter(c => !caFiltro || c.tipo === caFiltro).forEach(c => {
+    if (c.tipo_nome !== grupo) { grupo = c.tipo_nome; html += `<div class="rot" style="margin:12px 0 6px">${esc(grupo)}</div>`; }
+    html += `<div class="item" onclick="abrirCarta('${esc(c.id)}')"><span class="nome">${esc(c.nome)}</span>` +
+            `<span class="acao">${esc(c.data || "")} ›</span></div>`;
+  });
+  $("caConteudo").innerHTML = `<div class="rot" style="margin-bottom:6px">${esc(j.icao)} · fonte: DECEA / AISWEB</div>` + abas + html;
+}
+function abrirCarta(id) {
+  aviso("Abrindo a carta…");
+  window.open("/api/carta?id=" + encodeURIComponent(id), "_blank");
+}
+function mostrarChaveAisweb() {
+  $("caErro").textContent = "";
+  $("caConteudo").innerHTML = `<div class="cartao"><div class="rot">Chave da API AISWEB</div>
+    <div class="dica" style="margin:8px 0">As cartas oficiais vêm da AISWEB, do DECEA. A chave é gratuita: peça a <b>API KEY</b> e a
+    <b>API PASS</b> ao DECEA em aisweb.decea.mil.br → Publicações → API. Elas chegam por e-mail.
+    Ficam guardadas só no seu PC, no arquivo de ajustes.</div>
+    <div class="sb" style="margin-bottom:8px"><input type="text" id="caChave" placeholder="API KEY" autocomplete="off"></div>
+    <div class="sb" style="margin-bottom:8px"><input type="password" id="caSenha" placeholder="API PASS" autocomplete="off"></div>
+    <button class="botao ac" onclick="salvarChaveAisweb()">Salvar</button></div>`;
+}
+async function salvarChaveAisweb() {
+  try {
+    const j = await (await fetch("/api/aisweb", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chave: $("caChave").value, senha: $("caSenha").value }) })).json();
+    aviso(j.tem_chave ? "Chave salva" : "Chave apagada");
+    if (j.tem_chave && caAtual && caAtual.icao) buscarCartas(caAtual.icao);
+  } catch (e) { aviso("Não consegui salvar"); }
 }
 
 /* ================= decolagem e pouso (SimBrief) ================= */

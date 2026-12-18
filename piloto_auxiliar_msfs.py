@@ -40,6 +40,7 @@ import re
 import threading
 
 import efb_dados as efbd
+import dados_decea as decea
 
 from SimConnect import SimConnect, AircraftRequests, AircraftEvents
 
@@ -1100,12 +1101,17 @@ def carregar_ajustes():
             aplicados += 1
     if dados.get("simbrief_usuario"):
         globals()["SIMBRIEF_USUARIO"] = dados["simbrief_usuario"]
+    for nome, chave in (("AISWEB_CHAVE", "aisweb_chave"), ("AISWEB_SENHA", "aisweb_senha")):
+        if dados.get(chave):
+            globals()[nome] = dados[chave]
     return aplicados
 
 
 def salvar_ajustes():
     dados = {n: obter(n) for n in PADROES if n not in NAO_SALVAR}
     dados["simbrief_usuario"] = globals().get("SIMBRIEF_USUARIO", "")
+    dados["aisweb_chave"] = globals().get("AISWEB_CHAVE", "")
+    dados["aisweb_senha"] = globals().get("AISWEB_SENHA", "")
     with open(ARQUIVO_AJUSTES, "w", encoding="utf-8") as f:
         json.dump(dados, f, indent=2, ensure_ascii=False)
 
@@ -1382,6 +1388,9 @@ USAR_WEB = True                 # abre o painel do tablet em http://IP-do-PC:POR
 PORTA_WEB = 8765
 SIMBRIEF_USUARIO = ""           # seu usuário (Navigraph Alias) do SimBrief; também dá
                                 # para digitar no próprio tablet, na aba Plano
+AISWEB_CHAVE = ""               # cartas brasileiras: API KEY e API PASS da AISWEB (grátis,
+AISWEB_SENHA = ""               # pedidas ao DECEA em aisweb.decea.mil.br/?i=publicacoes&p=api);
+                                # também dá para digitar no tablet, na aba Cartas
 ARQUIVO_PAGINA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "painel_tablet.html")
 
 # Informações do "tablet" lidas do simulador (em rodízio, 2 por ciclo)
@@ -1691,6 +1700,8 @@ def clima_de(icao):
 
 # ---- Base de aeroportos e diário de bordo ----
 BASE = efbd.BaseAeroportos()
+ESPACOS = decea.EspacosAereos()
+CARTAS = decea.CartasAisweb()
 DIARIO = efbd.Diario()
 
 
@@ -1876,6 +1887,28 @@ def iniciar_servidor_web():
                         caixa = None
                     self.responder(200, {"estado_base": BASE.estado,
                                          "navaids": BASE.navaids_na_area(*caixa) if caixa else []})
+                elif url.path == "/api/espacos":
+                    q = parse_qs(url.query)
+                    try:
+                        caixa = [float((q.get(k) or ["x"])[0]) for k in ("s", "w", "n", "e")]
+                    except ValueError:
+                        caixa = None
+                    self.responder(200, {"estado": ESPACOS.estado, "erro": ESPACOS.erro,
+                                         "espacos": ESPACOS.na_area(*caixa) if caixa else []})
+                elif url.path == "/api/cartas":
+                    q = parse_qs(url.query)
+                    CARTAS.chave, CARTAS.senha = AISWEB_CHAVE, AISWEB_SENHA
+                    dp = plano["dados"] or {}
+                    res = CARTAS.listar((q.get("icao") or [""])[0])
+                    res = dict(res, origem=dp.get("origem"), destino=dp.get("destino"),
+                               alternado=dp.get("alternado"), tem_chave=CARTAS.configurada())
+                    self.responder(200, res)
+                elif url.path == "/api/carta":
+                    q = parse_qs(url.query)
+                    try:
+                        self.responder(200, CARTAS.pdf((q.get("id") or [""])[0]), "application/pdf")
+                    except Exception as ex:
+                        self.responder(404, f"Não consegui abrir a carta: {ex}", "text/plain; charset=utf-8")
                 elif url.path == "/api/diario":
                     self.responder(200, DIARIO.listar())
                 elif url.path == "/api/clima":
@@ -1893,7 +1926,7 @@ def iniciar_servidor_web():
                 self.responder(500, {"erro": str(ex)})
 
         def do_POST(self):
-            global SIMBRIEF_USUARIO
+            global SIMBRIEF_USUARIO, AISWEB_CHAVE, AISWEB_SENHA
             try:
                 tamanho = int(self.headers.get("Content-Length") or 0)
                 corpo = json.loads(self.rfile.read(tamanho) or b"{}")
@@ -1910,6 +1943,15 @@ def iniciar_servidor_web():
                     self.responder(200, {"ok": True, "mensagem": msg})
                 else:
                     self.responder(400, {"ok": False, "mensagem": "comando desconhecido"})
+            elif self.path == "/api/aisweb":
+                AISWEB_CHAVE = (corpo.get("chave") or "").strip()
+                AISWEB_SENHA = (corpo.get("senha") or "").strip()
+                CARTAS._listas.clear()
+                try:
+                    salvar_ajustes()
+                except Exception:
+                    pass
+                self.responder(200, {"ok": True, "tem_chave": bool(AISWEB_CHAVE and AISWEB_SENHA)})
             elif self.path == "/api/simbrief":
                 SIMBRIEF_USUARIO = (corpo.get("usuario") or "").strip()
                 try:
@@ -1986,6 +2028,7 @@ def main():
         if SIMBRIEF_USUARIO:
             threading.Thread(target=obter_plano, args=(True,), daemon=True).start()
         BASE.carregar_em_segundo_plano()
+        ESPACOS.carregar_em_segundo_plano()
     registrar(f"Avião: {e['aviao'] or 'não identificado'} -> máximo {TAXA_ALTA}x.", VERDE)
 
     def pedir_pausa():

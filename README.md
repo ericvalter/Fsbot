@@ -30,6 +30,13 @@ Script em Python que se conecta ao MSFS (2020/2024) pelo SimConnect e:
   - **Aeroportos**: pistas (comprimento, piso, vento de cabeça e través em cada
     cabeceira), frequências, elevação e METAR/TAF; base pública OurAirports,
     baixada uma vez na pasta `dados_aeroportos/`
+  - **Cartas** (Brasil): ADC, PDC, SID, STAR, IAC, VAC… oficiais do DECEA pela API
+    AISWEB. Precisa de chave gratuita (API KEY + API PASS), pedida ao DECEA em
+    aisweb.decea.mil.br → Publicações → API; digite-a no tablet ou em
+    `AISWEB_CHAVE`/`AISWEB_SENHA`. Os PDFs ficam guardados em `dados_aeroportos/cartas/`
+  - **Espaços aéreos** (Brasil) no mapa: TMA, CTR, ATZ, FIZ e áreas restritas,
+    proibidas e perigosas, com limites inferior e superior; do GEOAISWEB (DECEA),
+    sem cadastro, renovados a cada 28 dias (ciclo AIRAC)
   - **Diário de bordo**: cada decolagem e pouso registrados sozinhos em `diario_bordo.json`
   - Também: perfil vertical da rota com o avião, vento previsto por fixo, dados de
     decolagem e pouso do SimBrief (Runway Analysis), METAR/TAF em português,
@@ -67,8 +74,9 @@ Os ajustes salvos na janela ficam em `ajustes_piloto.json`, na mesma pasta.
 
 Scripts usados durante o desenvolvimento:
 
-O módulo `efb_dados.py` (base de aeroportos, diário, METAR/TAF) precisa ficar na
-mesma pasta do script.
+Os módulos `efb_dados.py` (base de aeroportos, diário, METAR/TAF) e
+`dados_decea.py` (cartas e espaços aéreos do DECEA) precisam ficar na mesma pasta
+do script.
 
 | Arquivo | Para que serve |
 |---|---|
