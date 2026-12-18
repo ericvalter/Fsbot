@@ -54,6 +54,11 @@ Script em Python que se conecta ao MSFS (2020/2024) pelo SimConnect e:
     "METAR do avião" com o clima do simulador, tanques, consumo e autonomia,
     cronômetro (tempo de voo ou real) e camada VOR/NDB no mapa (a partir do zoom 7)
 
+**Alarme do piloto automático** (`VERIFICAR_AP`): se o AP desligar em voo, aparece uma
+faixa vermelha na janela e no tablet, com bipes, até você tocar em "ciente"; na taxa
+automática o script também desce para 1x e pausa a aceleração. Não alarma no chão nem
+a menos de `AP_SILENCIO_PERTO_NM` (15 NM) do destino, onde é normal desligar para pousar.
+
 O botão **TAXA AUTOMÁTICA/MANUAL** (janela, tablet ou tecla M) desliga o controle
 da aceleração: em manual o script não manda nenhum comando de taxa (nem ao apertar
 ESC) e você controla a taxa no simulador; HDG, painel e tablet continuam. A ação

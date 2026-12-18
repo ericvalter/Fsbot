@@ -183,6 +183,11 @@
   .atc-botoes { display: grid; grid-template-columns: 2.2fr repeat(10, 1fr); gap: 6px; }
   .atc-botoes .botao { padding: 12px 0; font-size: 18px; font-weight: 800; }
   @media (max-width: 900px) { .atc-botoes { grid-template-columns: repeat(5, 1fr); } .atc-botoes .botao:first-child { grid-column: 1/-1; } }
+  #alarmeAp { display: none; position: fixed; left: 0; right: 0; top: 0; z-index: 9999; background: #c62828; color: #fff;
+    font: 800 26px system-ui, sans-serif; text-align: center; padding: 18px 10px; cursor: pointer;
+    animation: piscaAp 1s steps(2) infinite; box-shadow: 0 4px 24px rgba(0,0,0,.6); }
+  #alarmeAp small { display: block; font-size: 14px; font-weight: 600; opacity: .9; margin-top: 4px; }
+  @keyframes piscaAp { 50% { background: #7f1212; } }
   .rot { color: var(--fraco); font-size: 12px; text-transform: uppercase; letter-spacing: .5px; font-weight: 700; }
   .eventos { font-family: Consolas, "Roboto Mono", monospace; font-size: 13px; max-height: 40vh; overflow-y: auto; }
   .eventos div { padding: 3px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -204,6 +209,7 @@
 </style>
 </head>
 <body>
+<div id="alarmeAp" onclick="comando('ap_ciente')">⚠ PILOTO AUTOMÁTICO DESLIGOU <small>toque aqui quando estiver ciente</small></div>
 <div class="tablet">
   <!-- ===== topo ===== -->
   <div class="topo">
@@ -958,6 +964,27 @@ function svgPerfil(p, s) {
     <div class="dica" style="display:flex;justify-content:space-between"><span>teto do gráfico ${Math.round(altMax / 100) * 100} ft · vento previsto em cima (direção/nós)</span><span>${fmt(total, 0, " NM")}</span></div>`;
 }
 
+/* ================= alarme do piloto automático ================= */
+let somAp = null, ctxAudio = null;
+document.addEventListener("pointerdown", () => {          /* o navegador só deixa tocar som depois de um toque */
+  try { ctxAudio = ctxAudio || new (window.AudioContext || window.webkitAudioContext)(); ctxAudio.resume(); } catch (e) {}
+}, { once: false, passive: true });
+function bipeAp() {
+  if (!ctxAudio) return;
+  try {
+    [0, .3, .6].forEach(t => {
+      const o = ctxAudio.createOscillator(), g = ctxAudio.createGain();
+      o.frequency.value = 1100; g.gain.value = .25; o.connect(g); g.connect(ctxAudio.destination);
+      o.start(ctxAudio.currentTime + t); o.stop(ctxAudio.currentTime + t + .18);
+    });
+  } catch (e) {}
+}
+function alarmeAp(ativo) {
+  $("alarmeAp").style.display = ativo ? "block" : "none";
+  if (ativo && !somAp) { bipeAp(); somAp = setInterval(bipeAp, 3000); if (navigator.vibrate) navigator.vibrate([300, 150, 300]); }
+  if (!ativo && somAp) { clearInterval(somAp); somAp = null; }
+}
+
 /* ================= potência (manetes) ================= */
 function desenharPotencia(p) {
   if (!p) return;
@@ -1250,6 +1277,7 @@ function dataUtc(f) {
 
 function desenhar(s) {
   estado = s; const f = s.efb || {};
+  alarmeAp(!!s.ap_alarme);
   $("tpTaxa").textContent = s.taxa ? "SIM " + s.taxa + "x" : "SIM --";
   const pot = s.efb && s.efb.potencia, posTxt = pot && pot.posicao && !pot.posicao.includes(" ") ? pot.posicao : "";
   $("tpPot").style.display = posTxt ? "" : "none"; $("tpPot").textContent = posTxt;

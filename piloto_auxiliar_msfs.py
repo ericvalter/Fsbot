@@ -99,6 +99,9 @@ TAXA_ALTA = TAXA_MAXIMA_PADRAO  # ajustada sozinha ao detectar o avião
 TAXA_SEGURA = 2
 TEMPO_ESTAVEL_PARA_SUBIR = 0.5  # segundos estável antes de subir cada degrau
 ESPERA_APOS_TAXA = 0.5          # segundos entre um comando de taxa e outro
+VERIFICAR_AP = True             # alarme (PC e tablet) se o piloto automático desligar em voo;
+                                # na taxa automática também desce para 1x e pausa a aceleração
+AP_SILENCIO_PERTO_NM = 15       # sem alarme a menos de X NM do destino (desligar o AP para pousar)
 EXIGIR_AP = False               # True = só acelera com o AP ligado.
                                 # O A400M não liga o AUTOPILOT_MASTER padrão, por isso False.
 # Ao desestabilizar: desce direto para 2x. Na volta, sobe por etapas:
@@ -306,6 +309,9 @@ LEITURAS_LENTAS = [
     ("trilha_bruto", "GPS_GROUND_MAGNETIC_TRACK"),
     ("alt_alvo", "AUTOPILOT_ALTITUDE_LOCK_VAR"),
     ("ap_bruto", "AUTOPILOT_MASTER"),
+    ("ap_hdg_lock", "AUTOPILOT_HEADING_LOCK"),     # o A400M não usa o MASTER padrão:
+    ("ap_alt_lock", "AUTOPILOT_ALTITUDE_LOCK"),    # vários sinais aumentam a chance
+    ("ap_nav_lock", "AUTOPILOT_NAV1_LOCK"),        # de perceber o AP desligando
     ("chao_bruto", "SIM_ON_GROUND"),
     ("ete", "GPS_ETE"),
     ("gs", "GROUND_VELOCITY"),
@@ -364,8 +370,18 @@ def montar_lentas():
                       if isinstance(alvo_dist, (int, float)) and alvo_dist > 0 else None),
         "ap_bruto": ap,
         "ap": None if ap is None else bool(ap),
+        "ap_algum": algum_ap(b),
         "chao": None if chao is None else bool(chao),
     }
+
+
+def algum_ap(b):
+    """True se qualquer sinal de piloto automático está ligado; None se nenhum foi lido."""
+    sinais = [b.get(k) for k in ("ap_bruto", "ap_hdg_lock", "ap_alt_lock", "ap_nav_lock")]
+    sinais = [v for v in sinais if isinstance(v, (int, float))]
+    if not sinais:
+        return None
+    return any(v > 0.5 for v in sinais)
 
 
 def ler_tudo(aq, forcar_lento=False):
@@ -874,7 +890,8 @@ def desenhar(e, d, leituras):
     L.append(f"   {CINZA}Rumos       : proa {fmt(d['proa'], '°', 0).strip()} x HDG "
              f"{fmt(d['hdg'], '°', 0).strip()}   |   trilha {fmt(d['trilha'], '°', 0).strip()} "
              f"x CRS {fmt(d['crs'], '°', 0).strip()}{RESET}")
-    L.append(f"   AP ligado   : {sim_nao(d['ap'])}{'   (obrigatório)' if EXIGIR_AP else ''}")
+    L.append(f"   AP ligado   : {sim_nao(d.get('ap_algum'))}{'   (obrigatório)' if EXIGIR_AP else ''}"
+             + (f"   {VERMELHO}{NEGRITO}<< AP DESLIGOU! >>{RESET}" if ALARME_AP['ativo'] else ""))
     L.append(f"   No chão     : {sim_nao(d['chao'])}")
     b, pt, v, a = d["bruto"]
     L.append(f"   {CINZA}Bruto       : bank={b!r}  pitch={pt!r}  VS={v!r}  AP={a!r}{RESET}")
@@ -1050,7 +1067,21 @@ ACOES_CABINE = {
 for _n in range(1, 10):
     ACOES_CABINE[f"atc_{_n}"] = (f"ATC_MENU_{_n}", f"ATC opção {_n}")
 ACOES_CABINE["atc_0"] = ("ATC_MENU_0", "ATC opção 0")
-TAXA_MANUAL = {"sim": False}    # True = o script não acelera nem desacelera (você controla a taxa)  # pedidos da janela para o laço principal
+TAXA_MANUAL = {"sim": False}
+ALARME_AP = {"ativo": False, "desde": None}
+
+
+def bipar():
+    """Três bipes no PC (Windows), sem travar o script."""
+    def tocar():
+        try:
+            import winsound
+            for _ in range(3):
+                winsound.Beep(1200, 250)
+                time.sleep(0.12)
+        except Exception:
+            print("\a", end="", flush=True)
+    threading.Thread(target=tocar, daemon=True).start()    # True = o script não acelera nem desacelera (você controla a taxa)  # pedidos da janela para o laço principal
 ULTIMO = {"d": None}            # últimas leituras, para a janela mostrar
 
 TAXAS = (1, 2, 4, 8, 16, 32)
@@ -1081,6 +1112,7 @@ BOOLEANOS = [
     ("Rota (modo HDG)", "CORRIGIR_DESVIO", "Corrigir vento e desvio da rota"),
     ("Rota (modo HDG)", "REDUZIR_PERTO_WP", "Reduzir a taxa perto do waypoint"),
     ("Aceleração", "EXIGIR_AP", "Só acelerar com o piloto automático ligado"),
+    ("Segurança", "VERIFICAR_AP", "Alarme se o piloto automático desligar"),
 ]
 NAO_SALVAR = {"TAXA_ALTA"}      # depende do avião: vem de TAXA_MAXIMA_POR_AVIAO
 
@@ -1239,6 +1271,22 @@ def abrir_janela(trabalho):
         else:
             botao_manual.config(text="TAXA\nAUTOMÁTICA", bg="#2e7d32", activebackground="#2e7d32")
     pintar_manual()
+
+    # faixa vermelha de alarme do piloto automático (clique = ciente)
+    alarme_ap = tk.Label(barra, text="⚠  PILOTO AUTOMÁTICO DESLIGOU  —  clique aqui quando estiver ciente",
+                         font=("Segoe UI", 13, "bold"), fg="white", bg="#c62828", cursor="hand2", pady=8)
+    alarme_ap.bind("<Button-1>", lambda ev: PEDIDOS.__setitem__("ap_ciente", True))
+    alarme_visto = {"v": False}
+
+    def pintar_alarme_ap():
+        if ALARME_AP["ativo"] == alarme_visto["v"]:
+            return
+        alarme_visto["v"] = ALARME_AP["ativo"]
+        if ALARME_AP["ativo"]:
+            alarme_ap.grid(row=1, column=0, columnspan=4, sticky="ew", pady=(8, 0))
+            raiz.bell()
+        else:
+            alarme_ap.grid_remove()
 
     def pintar_tablet():
         if USAR_WEB:
@@ -1440,6 +1488,7 @@ def abrir_janela(trabalho):
         if pausado is not None and pausado != painel_visto["pausado"]:
             painel_visto["pausado"] = pausado
         pintar_manual()
+        pintar_alarme_ap()
         if TAXA_MANUAL["sim"]:
             botao_play.configure(text="✋   TAXA MANUAL", bg="#546e7a", activebackground="#455a64")
         elif pausado:
@@ -1979,6 +2028,8 @@ def estado_para_web(endereco):
         "carto_chave": CARTO_CHAVE,
         "aviao": e.get("aviao"),
         "pausado": pausado,
+        "ap_alarme": ALARME_AP["ativo"], "ap_desde": ALARME_AP["desde"],
+        "ap_ligado": (ULTIMO.get("d") or {}).get("ap_algum"),
         "manual": TAXA_MANUAL["sim"],
         "taxa": d.get("taxa"), "limite": e.get("limite") or TAXA_ALTA, "perto_wp": e.get("perto_wp"),
         "situacao": situacao, "situacao_tipo": tipo, "falta": falta,
@@ -2169,6 +2220,7 @@ def iniciar_servidor_web():
             if self.path == "/api/comando":
                 acao = corpo.get("acao")
                 mensagens = {"play_pause": ("alternar_pausa", "Play/Pause enviado"),
+                             "ap_ciente": ("ap_ciente", "Alarme silenciado"),
                              "taxa_manual": ("alternar_manual", "Modo da taxa trocado"),
                              "despausar": ("despausar", "Despausar enviado"),
                              "hdg_auto": ("hdg_auto", "HDG automático enviado")}
@@ -2327,6 +2379,10 @@ def main():
         "pedido_pausa": False,   # setado pelo atalho global (outra thread)
         "pedido_esc": False,     # setado quando o jogador aperta ESC
         "atalho_ativo": False,
+        # vigia do piloto automático
+        "ap_visto_desde": None,
+        "ap_armado": False,
+        "ap_off_desde": None,
     }
     leituras = 0
     e["aviao"] = texto(ler(aq, "TITLE")) or nome_aviao or None
@@ -2382,6 +2438,41 @@ def main():
         e["base_pendente"] = False
         e["suspeitas"] = 0
         registrar(f"HDG automático de novo ({motivo}).", VERDE)
+
+    def vigiar_ap(d, e):
+        """Alarme quando o piloto automático desliga em voo (só depois de vê-lo ligado 3 s)."""
+        if not VERIFICAR_AP:
+            return
+        agora = time.time()
+        ligado = d.get("ap_algum")
+        if d.get("chao") or ligado is None:
+            e["ap_armado"], e["ap_visto_desde"], e["ap_off_desde"] = False, None, None
+            return
+        if ligado:
+            e["ap_visto_desde"] = e["ap_visto_desde"] or agora
+            if agora - e["ap_visto_desde"] >= 3:
+                e["ap_armado"] = True
+            e["ap_off_desde"] = None
+            if ALARME_AP["ativo"]:
+                ALARME_AP["ativo"] = False
+                registrar("Piloto automático LIGADO de novo.", VERDE)
+            return
+        e["ap_visto_desde"] = None
+        if not e["ap_armado"]:
+            return
+        e["ap_off_desde"] = e["ap_off_desde"] or agora
+        if agora - e["ap_off_desde"] < 1.0:
+            return                                          # ignora piscadas
+        e["ap_armado"] = False                              # um alarme por desligamento
+        dist = d.get("dist_destino")
+        if isinstance(dist, (int, float)) and dist < AP_SILENCIO_PERTO_NM:
+            registrar(f"Piloto automático desligado a {dist:.0f} NM do destino (sem alarme).", CINZA)
+            return
+        ALARME_AP.update(ativo=True, desde=agora)
+        registrar("ATENÇÃO: PILOTO AUTOMÁTICO DESLIGOU!", VERMELHO)
+        bipar()
+        if not TAXA_MANUAL["sim"]:
+            ir_para_1x(ler(aq, "SIMULATION_RATE"), "piloto automático desligou")
 
     def ir_para_1x(taxa_atual, motivo):
         """Desce direto para 1x (vários comandos seguidos) e para de acelerar."""
@@ -2443,6 +2534,9 @@ def main():
                 except Exception:
                     pass
 
+            if PEDIDOS.pop("ap_ciente", False):
+                ALARME_AP["ativo"] = False
+                registrar("Alarme do piloto automático silenciado.", CINZA)
             while PEDIDOS["acoes"]:                # autobrake / spoilers pedidos pelo tablet
                 acao = PEDIDOS["acoes"].pop(0)
                 evento, texto_acao = ACOES_CABINE[acao]
@@ -2475,6 +2569,7 @@ def main():
             e["ciclo"] = time.time() - inicio_leitura
             leituras += 1
             ULTIMO["d"] = d
+            vigiar_ap(d, e)
             lat_g, lon_g = posicao_graus(d.get("lat"), d.get("lon"))
             evento_diario = DIARIO.atualizar(d.get("chao"), d.get("gs"), lat_g, lon_g,
                                              d.get("tempo_sim"), e.get("aviao"),
