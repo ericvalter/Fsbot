@@ -459,6 +459,7 @@
     <button id="btRota" title="Mostrar rota inteira" onclick="verRotaInteira()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M7.5 16.5l9-9"/></svg></button>
     <button id="btEsp" title="Espaços aéreos (Brasil)" onclick="alternarEspacos()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 7l7-3 9 4-2 10-8 2-6-5z" stroke-dasharray="3 2"/><path d="M9 10l5-1 1 5-5 1z"/></svg></button>
     <button id="btNav" title="VOR / NDB" onclick="alternarNavaids()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9z"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/></svg></button>
+    <button id="btChaveMapa" title="Chave dos mapas CARTO (opcional)" onclick="pedirChaveCarto()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></svg></button>
     <button id="btMapa" title="Tipo de mapa" onclick="trocarFundo()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg></button>
   </div>
 </div>
@@ -515,11 +516,28 @@ async function comando(acao) {
 /* ================= mapa ================= */
 let mapa = null, fundo = null, fundoIdx = +ler("fundo", "0"), aviaoMarca, rastro, linhaWp, wpMarca, destMarca, rotaLinha, fixosCamada,
     seguir = true, ultimoPonto = null;
-const FUNDOS = [
-  ["https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", "&copy; OpenStreetMap &copy; CARTO"],
-  ["https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", "&copy; OpenStreetMap &copy; CARTO"],
-  ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", "Imagens &copy; Esri"],
+/* fundos sem chave primeiro; os da CARTO só entram com a chave gratuita (carto.com/basemaps/apikey) */
+let cartoChave = "";
+const FUNDOS_LIVRES = [
+  ["https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", "&copy; Esri", 16, "Escuro"],
+  ["https://tile.openstreetmap.org/{z}/{x}/{y}.png", "&copy; OpenStreetMap", 19, "Ruas"],
+  ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", "Imagens &copy; Esri", 18, "Satélite"],
 ];
+function fundos() {
+  if (!cartoChave) return FUNDOS_LIVRES;
+  const k = encodeURIComponent(cartoChave);
+  return [["https://basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png?key=" + k, "&copy; OpenStreetMap &copy; CARTO", 18, "Escuro (CARTO)"],
+          ["https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=" + k, "&copy; OpenStreetMap &copy; CARTO", 18, "Ruas (CARTO)"],
+          ...FUNDOS_LIVRES];
+}
+async function pedirChaveCarto() {
+  const k = prompt("Chave da CARTO para os mapas escuro/ruas da CARTO (opcional, grátis em carto.com/basemaps/apikey).\n" +
+                   "Sem chave, o tablet usa mapas da Esri e do OpenStreetMap. Deixe vazio para apagar.", cartoChave);
+  if (k === null) return;
+  try { await fetch("/api/carto", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chave: k.trim() }) }); } catch (e) {}
+  cartoChave = k.trim(); fundoIdx = 0; guardar("fundo", 0); aplicarFundo();
+  aviso(cartoChave ? "Chave da CARTO salva" : "Usando mapas sem chave");
+}
 function colocarMapa(slot) {
   $(slot).appendChild($("mapaCaixa"));
   $("mapaCaixa").style.display = "block";
@@ -550,7 +568,8 @@ function iniciarMapa() {
   desenharRota();
 }
 function aplicarFundo() { if (!mapa) return; if (fundo) mapa.removeLayer(fundo);
-  const [u, a] = FUNDOS[fundoIdx % FUNDOS.length]; fundo = L.tileLayer(u, { maxZoom: 18, attribution: a }).addTo(mapa); fundo.bringToBack(); }
+  const lista = fundos(), [u, a, zmax] = lista[fundoIdx % lista.length];
+  fundo = L.tileLayer(u, { maxZoom: 18, maxNativeZoom: zmax, attribution: a }).addTo(mapa); fundo.bringToBack(); }
 /* ---- camada de espaços aéreos (DECEA) ---- */
 let espCamada = null, espLigado = ler("espacos", "1") === "1", espPedido = 0;
 const ESTILO_ESP = {
@@ -622,7 +641,7 @@ async function carregarNavaids() {
     });
   } catch (e) {}
 }
-function trocarFundo() { fundoIdx = (fundoIdx + 1) % FUNDOS.length; guardar("fundo", fundoIdx); aplicarFundo(); }
+function trocarFundo() { const l = fundos(); fundoIdx = (fundoIdx + 1) % l.length; guardar("fundo", fundoIdx); aplicarFundo(); aviso("Mapa: " + l[fundoIdx][3]); }
 function alternarSeguir() { seguir = !seguir; $("btSeguir").classList.toggle("on", seguir); if (seguir && estado) atualizarMapa(estado, true); }
 function verRotaInteira() {
   if (mapa && fontePlano === "sim") { const pts = pontosGps(estado).map(x => x[0]); if (estado && num(estado.lat)) pts.push([estado.lat, estado.lon]);
@@ -1132,6 +1151,7 @@ function desenhar(s) {
     caixa.className = "caixa" + (s.dist <= s.dist_menu ? " chegou" : (s.dist <= s.dist_menu * 1.5 ? " perto" : "")); }
   else { $("distValor").textContent = "--- NM"; caixa.className = "caixa"; }
   $("taxaValor").textContent = s.taxa ? s.taxa + "x" : "--";
+  if ((s.carto_chave || "") !== cartoChave) { cartoChave = s.carto_chave || ""; aplicarFundo(); }
   if (!planoAtual) $("trDestino").textContent = s.destino || "";
 
   const ete = num(s.dist) && num(s.gs) && s.gs > 30 ? s.dist / s.gs * 3600 : null;

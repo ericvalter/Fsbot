@@ -1101,7 +1101,8 @@ def carregar_ajustes():
             aplicados += 1
     if dados.get("simbrief_usuario"):
         globals()["SIMBRIEF_USUARIO"] = dados["simbrief_usuario"]
-    for nome, chave in (("AISWEB_CHAVE", "aisweb_chave"), ("AISWEB_SENHA", "aisweb_senha")):
+    for nome, chave in (("AISWEB_CHAVE", "aisweb_chave"), ("AISWEB_SENHA", "aisweb_senha"),
+                        ("CARTO_CHAVE", "carto_chave")):
         if dados.get(chave):
             globals()[nome] = dados[chave]
     if "coleta_tablet" in dados:
@@ -1114,6 +1115,7 @@ def salvar_ajustes():
     dados["simbrief_usuario"] = globals().get("SIMBRIEF_USUARIO", "")
     dados["aisweb_chave"] = globals().get("AISWEB_CHAVE", "")
     dados["aisweb_senha"] = globals().get("AISWEB_SENHA", "")
+    dados["carto_chave"] = globals().get("CARTO_CHAVE", "")
     dados["coleta_tablet"] = bool(globals().get("USAR_WEB", True))
     with open(ARQUIVO_AJUSTES, "w", encoding="utf-8") as f:
         json.dump(dados, f, indent=2, ensure_ascii=False)
@@ -1415,6 +1417,8 @@ USAR_WEB = True                 # abre o painel do tablet em http://IP-do-PC:POR
 PORTA_WEB = 8765
 SIMBRIEF_USUARIO = ""           # seu usuário (Navigraph Alias) do SimBrief; também dá
                                 # para digitar no próprio tablet, na aba Plano
+CARTO_CHAVE = ""                # opcional: chave grátis dos mapas CARTO (carto.com/basemaps/apikey);
+                                # sem ela o tablet usa mapas da Esri e do OpenStreetMap
 AISWEB_CHAVE = ""               # cartas brasileiras: API KEY e API PASS da AISWEB (grátis,
 AISWEB_SENHA = ""               # pedidas ao DECEA em aisweb.decea.mil.br/?i=publicacoes&p=api);
                                 # também dá para digitar no tablet, na aba Cartas
@@ -1839,6 +1843,7 @@ def estado_para_web(endereco):
     gps = plano_do_gps(d, b, lat, lon, wp_lat, wp_lon)
     return {
         "endereco": endereco,
+        "carto_chave": CARTO_CHAVE,
         "aviao": e.get("aviao"),
         "pausado": pausado,
         "taxa": d.get("taxa"), "limite": e.get("limite") or TAXA_ALTA, "perto_wp": e.get("perto_wp"),
@@ -2017,7 +2022,7 @@ def iniciar_servidor_web():
                 self.responder(500, {"erro": str(ex)})
 
         def do_POST(self):
-            global SIMBRIEF_USUARIO, AISWEB_CHAVE, AISWEB_SENHA
+            global SIMBRIEF_USUARIO, AISWEB_CHAVE, AISWEB_SENHA, CARTO_CHAVE
             try:
                 tamanho = int(self.headers.get("Content-Length") or 0)
                 corpo = json.loads(self.rfile.read(tamanho) or b"{}")
@@ -2034,6 +2039,13 @@ def iniciar_servidor_web():
                     self.responder(200, {"ok": True, "mensagem": msg})
                 else:
                     self.responder(400, {"ok": False, "mensagem": "comando desconhecido"})
+            elif self.path == "/api/carto":
+                CARTO_CHAVE = (corpo.get("chave") or "").strip()
+                try:
+                    salvar_ajustes()
+                except Exception:
+                    pass
+                self.responder(200, {"ok": True})
             elif self.path == "/api/aisweb":
                 AISWEB_CHAVE = (corpo.get("chave") or "").strip()
                 AISWEB_SENHA = (corpo.get("senha") or "").strip()
