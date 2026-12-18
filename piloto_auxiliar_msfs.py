@@ -127,6 +127,9 @@ FONTE_DISTANCIA = "auto"
 DISTANCIA_MENU_NM = 30          # milhas náuticas do destino para abrir o menu
 ACAO_CHEGADA = "menu"           # "menu" = traz o simulador para a frente e aperta ESC
                                 # "pausar" = só pausa o simulador (PAUSE_ON)
+USAR_TECLADO_GLOBAL = False     # True = escuta o teclado do Windows inteiro (ESC e atalho abaixo).
+                                # Desligado por segurança: esse "gancho" de teclado é a única parte
+                                # do script que pode travar teclado/mouse do PC se o script engasgar.
 ESC_DESCE_PARA_1X = True        # ESC (menu) desce para 1x (precisa: pip install keyboard)
 ATALHO_GLOBAL = "ctrl+shift+p"  # funciona com o simulador em foco (precisa: pip install keyboard)
 
@@ -2204,7 +2207,10 @@ def main():
     def pedir_pausa():
         e["pedido_pausa"] = True
 
-    if keyboard is not None:
+    if keyboard is not None and not USAR_TECLADO_GLOBAL:
+        registrar("Teclado global desligado (USAR_TECLADO_GLOBAL = False): "
+                  "use os botões da janela/tablet ou as teclas no terminal.", CINZA)
+    elif keyboard is not None:
         try:
             keyboard.add_hotkey(ATALHO_GLOBAL, pedir_pausa)
             if ESC_DESCE_PARA_1X:
@@ -2358,7 +2364,8 @@ def main():
                     registrar("COMANDO PAUSE_ON: simulador pausado.", VERDE)
 
             # ================= 1) HDG = CRS =================
-            if d["crs"] is not None and d["hdg"] is not None:
+            # no chão (táxi, depois do pouso) não mexe no knob de HDG
+            if d["crs"] is not None and d["hdg"] is not None and not d["chao"]:
                 crs, hdg = d["crs"], d["hdg"]
                 alvo = calcular_hdg_alvo(d, e)
                 assentou = agora - e["momento_envio"] > ESPERA_APOS_ENVIO
