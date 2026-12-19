@@ -286,7 +286,7 @@ def escolher_distancia(d):
             and isinstance(d["lat"], (int, float)) and isinstance(d["lon"], (int, float))):
         d["dist_coord"] = distancia_nm(d["lat"], d["lon"], DESTINO_LAT, DESTINO_LON)
     d["dist_plano"] = distancia_pelo_plano(d) if plano["dados"] else None
-    pln = PLANO_PLN.get("dados")
+    pln = PLANO_PLN.get("dados") if PLANO_ESCOLHA["tipo"] in ("pln", "gps") else None
     d["dist_pln"] = distancia_pelo_pln(d, pln) if pln else None
     if not d.get("destino_id") and pln and pln.get("destino"):
         d["destino_id"] = pln["destino"]                 # o A400M não informa o destino ao GPS
@@ -295,7 +295,14 @@ def escolher_distancia(d):
         pln and d["dist_pln"] is not None
         and (plano["dados"] or {}).get("destino") not in (None, pln.get("destino")))
     fonte = FONTE_DISTANCIA
-    if fonte == "auto":
+    escolha = PLANO_ESCOLHA["tipo"]
+    if fonte == "auto" and escolha == "simbrief" and d["dist_plano"] is not None:
+        fonte = "plano"
+    elif fonte == "auto" and escolha == "pln" and d["dist_pln"] is not None:
+        fonte = "pln"
+    elif fonte == "auto" and escolha == "destino" and d["dist_coord"] is not None:
+        fonte = "coordenadas"
+    elif fonte == "auto":
         fonte = ("plano" if simbrief_ok else
                  "pln" if d["dist_pln"] is not None else
                  "coordenadas" if d["dist_coord"] is not None else "ete")
@@ -1087,12 +1094,21 @@ def apertar_esc_no_simulador():
 
 
 # ---------------- Janela de ajustes (Tkinter) ----------------
-USAR_JANELA = True              # False = só o painel no terminal
+INTERFACE = "web"               # "web" = abre a interface no navegador (ou janela própria com pywebview)
+                                # "janela" = a janela antiga do Windows (Tkinter); "terminal" = só o terminal
+CONECTAR_AO_ABRIR = False       # True = conecta ao simulador assim que o programa abre (jeito antigo)
+USAR_JANELA = True              # (só para INTERFACE = "janela") False = só o painel no terminal
 PAINEL_NO_TERMINAL = "auto"     # "auto" = só quando a janela não está aberta; True/False força
 JANELA_ABERTA = {"sim": False}
 ARQUIVO_AJUSTES = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                "ajustes_piloto.json")
-PARAR = threading.Event()       # avisa o laço principal para encerrar
+PARAR = threading.Event()       # avisa o programa inteiro para encerrar
+CONECTAR = threading.Event()     # pedido de conexão ao simulador (interface)
+DESCONECTAR = threading.Event()  # pedido para parar e desconectar
+SESSAO = {"estado": "desconectado", "mensagem": "Prepare o voo e conecte ao simulador.",
+          "desde": None, "aviao": None}
+# plano escolhido antes de conectar: "simbrief", "pln" (arquivo), "destino" (ICAO) ou "gps"
+PLANO_ESCOLHA = {"tipo": "gps", "arquivo": None, "destino": None, "versao": 0}
 PEDIDOS = {"despausar": False, "hdg_auto": False, "alternar_pausa": False, "alternar_manual": False,
            "acoes": []}
 # comandos de cabine que o tablet pode mandar (nome no tablet -> evento do simulador, texto)
@@ -1233,6 +1249,10 @@ def carregar_ajustes():
             globals()[nome] = dados[chave]
     if isinstance(dados.get("marcas_potencia"), dict):
         MARCAS_POTENCIA.update(dados["marcas_potencia"])
+    if isinstance(dados.get("plano_escolha"), dict):
+        pe = dados["plano_escolha"]
+        if pe.get("tipo") in ("simbrief", "pln", "destino", "gps"):
+            PLANO_ESCOLHA.update(tipo=pe["tipo"], arquivo=pe.get("arquivo"), destino=pe.get("destino"))
     if "taxa_manual" in dados:
         TAXA_MANUAL["sim"] = bool(dados["taxa_manual"])
     if "coleta_tablet" in dados:
@@ -1249,6 +1269,7 @@ def salvar_ajustes():
     dados["coleta_tablet"] = bool(globals().get("USAR_WEB", True))
     dados["taxa_manual"] = bool(TAXA_MANUAL["sim"])
     dados["marcas_potencia"] = MARCAS_POTENCIA
+    dados["plano_escolha"] = {k: PLANO_ESCOLHA[k] for k in ("tipo", "arquivo", "destino")}
     with open(ARQUIVO_AJUSTES, "w", encoding="utf-8") as f:
         json.dump(dados, f, indent=2, ensure_ascii=False)
 
@@ -2126,6 +2147,8 @@ def estado_para_web(endereco):
         "rota_lado": ALARME_ROTA["lado"], "rota_pausou": ALARME_ROTA["ativo"] and ALARME_ROTA["pausou"],
         "ap_ligado": (ULTIMO.get("d") or {}).get("ap_algum"),
         "manual": TAXA_MANUAL["sim"],
+        "sessao": SESSAO["estado"], "sessao_msg": SESSAO["mensagem"],
+        "plano_escolha": {"tipo": PLANO_ESCOLHA["tipo"], "versao": PLANO_ESCOLHA["versao"]},
         "taxa": d.get("taxa"), "limite": e.get("limite") or TAXA_ALTA, "perto_wp": e.get("perto_wp"),
         "situacao": situacao, "situacao_tipo": tipo, "falta": falta,
         "var_bank": d.get("var_bank"), "pico_bank": d.get("pico_bank"),
@@ -2291,6 +2314,12 @@ def iniciar_servidor_web():
                         self.responder(404, f"Não consegui abrir a carta: {ex}", "text/plain; charset=utf-8")
                 elif url.path == "/api/pln":
                     self.responder(200, obter_pln())
+                elif url.path == "/api/voo":
+                    self.responder(200, resumo_voo())
+                elif url.path == "/api/plns":
+                    self.responder(200, {"arquivos": listar_plns()})
+                elif url.path == "/api/ajustes":
+                    self.responder(200, ajustes_para_web())
                 elif url.path == "/api/diario":
                     self.responder(200, DIARIO.listar())
                 elif url.path == "/api/clima":
@@ -2314,7 +2343,36 @@ def iniciar_servidor_web():
                 corpo = json.loads(self.rfile.read(tamanho) or b"{}")
             except Exception:
                 corpo = {}
-            if self.path == "/api/comando":
+            if self.path == "/api/conectar":
+                ok, msg = pedir_conexao()
+                self.responder(200, {"ok": ok, "mensagem": msg})
+            elif self.path == "/api/desconectar":
+                ok, msg = pedir_desconexao()
+                self.responder(200, {"ok": ok, "mensagem": msg})
+            elif self.path == "/api/plano_escolha":
+                ok, msg = aplicar_escolha_plano(corpo.get("tipo"), corpo.get("arquivo"), corpo.get("destino"))
+                self.responder(200, {"ok": ok, "mensagem": msg, "voo": resumo_voo()})
+            elif self.path == "/api/ajustes":
+                aplicados, erros = ajustes_do_web(corpo.get("valores"))
+                rotulos = {a[1]: f"{a[2]} ({a[4]:g} a {a[5]:g})" for a in AJUSTAVEIS}
+                self.responder(200, {"ok": not erros, "aplicados": aplicados, "erros": erros,
+                                     "mensagem": "Ajustes salvos" if not erros else
+                                     "Fora do permitido, não salvei: "
+                                     + "; ".join(rotulos.get(n, n) for n in erros)})
+            elif self.path == "/api/opcoes":
+                if "taxa_manual" in corpo and bool(corpo["taxa_manual"]) != TAXA_MANUAL["sim"]:
+                    if SESSAO["estado"] == "conectado":
+                        PEDIDOS["alternar_manual"] = True       # o laço registra e ajusta o estado
+                    else:
+                        TAXA_MANUAL["sim"] = bool(corpo["taxa_manual"])
+                if "coleta" in corpo:
+                    ligar_coleta() if corpo["coleta"] else desligar_coleta()
+                try:
+                    salvar_ajustes()
+                except Exception:
+                    pass
+                self.responder(200, {"ok": True, "voo": resumo_voo()})
+            elif self.path == "/api/comando":
                 acao = corpo.get("acao")
                 mensagens = {"play_pause": ("alternar_pausa", "Play/Pause enviado"),
                              "ap_ciente": ("ap_ciente", "Alarme silenciado"),
@@ -2383,7 +2441,8 @@ PLANO_PLN = {"arquivo": None, "mtime": None, "dados": None, "erro": None}
 def obter_pln():
     """Plano .PLN mais recente salvo pelo EFB (pasta planos, Documentos, Área de Trabalho, Downloads)."""
     pastas = efbd.pastas_de_planos(os.path.dirname(os.path.abspath(__file__)))
-    caminho = efbd.pln_mais_recente(pastas)
+    escolhido = PLANO_ESCOLHA.get("arquivo") if PLANO_ESCOLHA["tipo"] == "pln" else None
+    caminho = escolhido if escolhido and os.path.exists(escolhido) else efbd.pln_mais_recente(pastas)
     if not caminho:
         PLANO_PLN.update(arquivo=None, mtime=None, dados=None,
                          erro="Nenhum arquivo .PLN encontrado. Salve o plano no EFB do simulador "
@@ -2426,6 +2485,9 @@ def desligar_coleta():
     """Desliga o tablet: para o servidor e as leituras extras (sobra só o acelerador)."""
     global USAR_WEB
     USAR_WEB = False
+    if INTERFACE == "web":       # a interface do PC usa o mesmo servidor: ele continua ligado
+        registrar("Coleta de informações do tablet parada (leituras extras desligadas).", AMARELO)
+        return
     servidor, SERVIDOR_WEB["obj"] = SERVIDOR_WEB["obj"], None
     ULTIMO["endereco_web"] = None
     if servidor is not None:
@@ -2436,7 +2498,12 @@ def desligar_coleta():
 
 # ---------------- Programa principal ----------------
 def main():
-    sm = SimConnect()
+    SESSAO.update(estado="conectando", mensagem="Procurando o simulador…")
+    try:
+        sm = SimConnect()
+    except Exception as ex:
+        raise ConnectionError("Não encontrei o simulador. Abra o MSFS, entre no voo e tente de novo."
+                              f" ({ex})")
     aq = AircraftRequests(sm, _time=50)
     ae = AircraftEvents(sm)
 
@@ -2483,8 +2550,10 @@ def main():
     }
     leituras = 0
     e["aviao"] = texto(ler(aq, "TITLE")) or nome_aviao or None
-    registrar("Script iniciado e conectado ao simulador.", VERDE)
+    registrar("Conectado ao simulador.", VERDE)
     ULTIMO["e"] = e
+    SESSAO.update(estado="conectado", desde=time.time(), aviao=e["aviao"],
+                  mensagem=f"Conectado: {e['aviao'] or 'avião não identificado'}")
     if USAR_WEB:
         ligar_coleta()
     else:
@@ -2649,7 +2718,7 @@ def main():
             registrar("Aceleração parada. Aperte P para retomar.", AMARELO)
 
     try:
-        while not PARAR.is_set():
+        while not PARAR.is_set() and not DESCONECTAR.is_set():
             # ---- teclas ----
             if msvcrt is not None:
                 while msvcrt.kbhit():
@@ -2948,31 +3017,260 @@ def main():
             time.sleep(INTERVALO)
     except KeyboardInterrupt:
         print("\nEncerrado.")
-    finally:
         PARAR.set()
+    finally:
+        # ao parar/desconectar: devolve a simulação em 1x (a não ser na taxa manual)
+        if not TAXA_MANUAL["sim"]:
+            try:
+                taxa = ler(aq, "SIMULATION_RATE")
+                for _ in range(6):
+                    if not isinstance(taxa, (int, float)) or taxa <= 1.01:
+                        break
+                    taxa_menos()
+                    time.sleep(0.3)
+                    taxa = ler(aq, "SIMULATION_RATE")
+            except Exception:
+                pass
         if keyboard is not None:
             try:
                 keyboard.unhook_all_hotkeys()
             except Exception:
                 pass
-        sm.exit()
+        try:
+            sm.exit()
+        except Exception:
+            pass
+        ULTIMO["d"], ULTIMO["e"] = None, None
+        registrar("Desconectado do simulador.", AMARELO)
 
 
 def rodar_em_segundo_plano():
+    """Gerente da sessão: conecta quando a interface pede e volta a esperar ao desconectar."""
+    if CONECTAR_AO_ABRIR:
+        CONECTAR.set()
+    while not PARAR.is_set():
+        if not CONECTAR.wait(0.3):
+            continue
+        CONECTAR.clear()
+        DESCONECTAR.clear()
+        erro = None
+        try:
+            main()
+        except ConnectionError as ex:
+            erro = str(ex)
+        except Exception as ex:
+            import traceback
+            traceback.print_exc()
+            erro = f"A conexão caiu: {ex}"
+        DESCONECTAR.clear()
+        if erro:
+            registrar(erro, VERMELHO)
+            SESSAO.update(estado="erro", mensagem=erro, desde=None, aviao=None)
+        else:
+            SESSAO.update(estado="desconectado", desde=None, aviao=None,
+                          mensagem="Desconectado. Prepare o próximo voo e conecte de novo.")
+
+
+def pedir_conexao():
+    if SESSAO["estado"] in ("conectando", "conectado"):
+        return False, "Já está conectado."
+    SESSAO.update(estado="conectando", mensagem="Procurando o simulador…")
+    CONECTAR.set()
+    return True, "Conectando…"
+
+
+def pedir_desconexao():
+    if SESSAO["estado"] not in ("conectando", "conectado"):
+        return False, "Não está conectado."
+    SESSAO["mensagem"] = "Desconectando (voltando para 1x)…"
+    DESCONECTAR.set()
+    return True, "Desconectando…"
+
+
+# ---------------- Escolha do plano (antes de conectar) ----------------
+_CACHE_PLNS = {}
+
+
+def listar_plns(limite=20):
+    """Arquivos .PLN encontrados (mais novos primeiro), com origem, destino e distância."""
+    pastas = efbd.pastas_de_planos(os.path.dirname(os.path.abspath(__file__)))
+    achados = []
+    for pasta in pastas:
+        try:
+            nomes = os.listdir(pasta)
+        except OSError:
+            continue
+        achados += [os.path.join(pasta, n) for n in nomes if n.lower().endswith(".pln")]
+    achados = sorted(set(achados), key=lambda c: os.path.getmtime(c), reverse=True)[:limite]
+    saida = []
+    for c in achados:
+        chave = (c, os.path.getmtime(c))
+        if chave not in _CACHE_PLNS:
+            try:
+                p = efbd.ler_pln(c)
+                _CACHE_PLNS[chave] = {"origem": p["origem"], "destino": p["destino"],
+                                      "distancia_nm": p["distancia_nm"], "fixos": len(p["fixos"]),
+                                      "cruzeiro_ft": p["cruzeiro_ft"], "erro": None}
+            except Exception as ex:
+                _CACHE_PLNS[chave] = {"erro": str(ex)}
+        saida.append(dict(_CACHE_PLNS[chave], arquivo=c, nome=os.path.basename(c),
+                          pasta=os.path.basename(os.path.dirname(c)), salvo_em=chave[1]))
+    return saida
+
+
+def aplicar_escolha_plano(tipo, arquivo=None, destino=None, salvar=True):
+    """Define de onde vem o plano/destino do voo. Devolve (ok, mensagem)."""
+    global DESTINO_LAT, DESTINO_LON, DESTINO_MANUAL
+    if tipo not in ("simbrief", "pln", "destino", "gps"):
+        return False, "Opção desconhecida."
+    msg = ""
+    if tipo == "pln":
+        validos = {x["arquivo"] for x in listar_plns(50)}
+        if arquivo not in validos:
+            return False, "Arquivo .PLN não encontrado. Salve o plano no EFB e atualize a lista."
+        PLANO_PLN.update(arquivo=None, mtime=None)          # força reler o arquivo escolhido
+        msg = f"Plano do arquivo {os.path.basename(arquivo)}."
+    if tipo == "destino":
+        icao = re.sub(r"[^A-Z0-9]", "", (destino or "").upper())[:4]
+        if not BASE.pronta:
+            return False, "A base de aeroportos ainda está carregando. Tente em alguns segundos."
+        ap = BASE.aeroportos.get(icao)
+        if not ap:
+            return False, f"Aeroporto {icao or '?'} não encontrado."
+        DESTINO_LAT, DESTINO_LON, DESTINO_MANUAL = ap["lat"], ap["lon"], icao
+        destino = icao
+        msg = f"Destino {icao} ({ap.get('nome') or ''})."
+    else:
+        DESTINO_LAT = DESTINO_LON = None
+        DESTINO_MANUAL = ""
+    if tipo == "simbrief":
+        msg = ("Plano do SimBrief." if plano["dados"] else
+               "SimBrief escolhido: carregue o plano com seu usuário/Pilot ID.")
+    if tipo == "gps":
+        msg = "Sem plano: usa o que o GPS/FMS do avião informar."
+    PLANO_ESCOLHA.update(tipo=tipo, arquivo=arquivo if tipo == "pln" else None,
+                         destino=destino if tipo == "destino" else None,
+                         versao=PLANO_ESCOLHA["versao"] + 1)
+    if tipo == "pln":
+        try:
+            obter_pln()                                 # já mostra origem/destino do arquivo
+        except Exception:
+            pass
+    if salvar:
+        try:
+            salvar_ajustes()
+        except Exception:
+            pass
+    registrar(f"Plano do voo: {msg}", VERDE)
+    return True, msg
+
+
+def restaurar_escolha_plano():
+    """Na abertura: refaz a escolha salva (o destino manual espera a base de aeroportos)."""
+    pe = dict(PLANO_ESCOLHA)
+    if pe["tipo"] == "destino":
+        for _ in range(240):
+            if BASE.pronta or BASE.estado == "erro" or PARAR.is_set():
+                break
+            time.sleep(0.5)
+    if pe["tipo"] == "pln" and not (pe.get("arquivo") and os.path.exists(pe["arquivo"])):
+        pe["tipo"] = "gps"
     try:
-        main()
+        ok, _ = aplicar_escolha_plano(pe["tipo"], pe.get("arquivo"), pe.get("destino"), salvar=False)
+        if not ok:
+            aplicar_escolha_plano("gps", salvar=False)
     except Exception:
-        import traceback
-        traceback.print_exc()
-    finally:
-        PARAR.set()
+        pass
+
+
+def resumo_voo():
+    """Tudo o que a tela Voo precisa: sessão, plano escolhido e opções."""
+    dp = plano["dados"] or {}
+    pln = PLANO_PLN.get("dados") or {}
+    return {
+        "sessao": dict(SESSAO),
+        "escolha": dict(PLANO_ESCOLHA),
+        "simbrief": {"usuario": SIMBRIEF_USUARIO, "carregado": bool(plano["dados"]),
+                     "origem": dp.get("origem"), "destino": dp.get("destino"),
+                     "distancia_nm": dp.get("distancia_nm"), "erro": plano.get("erro")},
+        "pln": {"arquivo": os.path.basename(PLANO_PLN["arquivo"]) if PLANO_PLN.get("arquivo") else None,
+                "origem": pln.get("origem"), "destino": pln.get("destino"),
+                "distancia_nm": pln.get("distancia_nm")},
+        "destino": {"icao": DESTINO_MANUAL or None, "lat": DESTINO_LAT, "lon": DESTINO_LON},
+        "base_pronta": BASE.pronta,
+        "opcoes": {"taxa_manual": TAXA_MANUAL["sim"], "coleta": bool(USAR_WEB),
+                   "verificar_ap": VERIFICAR_AP, "verificar_rota": VERIFICAR_ROTA,
+                   "verificar_stall": VERIFICAR_STALL},
+        "endereco": ULTIMO.get("endereco_web"),
+    }
+
+
+def ajustes_para_web():
+    campos = []
+    for grupo, nome, rotulo, passo, minimo, maximo, _ in AJUSTAVEIS:
+        campos.append({"grupo": grupo, "nome": nome, "rotulo": rotulo, "valor": obter(nome),
+                       "passo": None if isinstance(passo, tuple) else passo,
+                       "opcoes": list(passo) if isinstance(passo, tuple) else None,
+                       "min": minimo, "max": maximo, "tipo": "numero"})
+    for grupo, nome, rotulo in BOOLEANOS:
+        campos.append({"grupo": grupo, "nome": nome, "rotulo": rotulo, "valor": bool(obter(nome)),
+                       "tipo": "booleano"})
+    return {"campos": campos}
+
+
+def ajustes_do_web(valores):
+    """Aplica {nome: valor} vindos da interface. Devolve (aplicados, erros)."""
+    itens = {a[1]: a for a in AJUSTAVEIS}
+    booleanos = {b[1] for b in BOOLEANOS}
+    aplicados, erros = [], []
+    for nome, valor in (valores or {}).items():
+        if nome in booleanos:
+            definir(nome, bool(valor))
+            aplicados.append(nome)
+        elif nome in itens:
+            v = converter(valor, itens[nome])
+            if v is None:
+                erros.append(nome)
+            else:
+                definir(nome, v)
+                aplicados.append(nome)
+        else:
+            erros.append(nome)
+    if aplicados:
+        try:
+            salvar_ajustes()
+        except Exception:
+            pass
+    return aplicados, erros
+
+
+def abrir_interface(url):
+    """Janela própria (pywebview, se instalado) ou o navegador padrão. Devolve True se bloqueou
+    até a janela fechar (pywebview)."""
+    try:
+        import webview                                   # pip install pywebview (opcional)
+    except ImportError:
+        webview = None
+    if webview is not None:
+        try:
+            webview.create_window("Fsbot — Piloto auxiliar", url, width=1300, height=850,
+                                  min_size=(900, 600))
+            webview.start()                              # volta quando a janela fecha
+            return True
+        except Exception as ex:
+            print(f"Não consegui abrir a janela própria ({ex}). Usando o navegador.")
+    import webbrowser
+    webbrowser.open(url)
+    return False
 
 
 if __name__ == "__main__":
     n = carregar_ajustes()
     if n:
         print(f"{n} ajuste(s) carregado(s) de {ARQUIVO_AJUSTES}")
-    if USAR_JANELA and tk is not None:
+    if INTERFACE == "janela" and USAR_JANELA and tk is not None:
+        # jeito antigo: janela do Windows e conexão logo ao abrir
+        CONECTAR.set()
         JANELA_ABERTA["sim"] = True
         trabalho = threading.Thread(target=rodar_em_segundo_plano, daemon=True)
         trabalho.start()
@@ -2992,6 +3290,28 @@ if __name__ == "__main__":
         trabalho.join(timeout=3)
         print("\nEncerrado.")
     else:
-        if USAR_JANELA:
-            print("Tkinter não disponível: rodando só no terminal.")
-        main()
+        # jeito novo: a interface abre primeiro; a conexão é pedida pelo botão "Conectar"
+        coleta = USAR_WEB
+        ligar_coleta()                         # o servidor é a própria interface
+        if not coleta:
+            desligar_coleta()
+        threading.Thread(target=restaurar_escolha_plano, daemon=True).start()
+        trabalho = threading.Thread(target=rodar_em_segundo_plano, daemon=True)
+        trabalho.start()
+        url = f"http://localhost:{PORTA_WEB}/"
+        print(f"\nInterface: {url}   (tablet: {ULTIMO.get('endereco_web') or '---'})")
+        print("Prepare o voo e clique em Conectar. Ctrl+C aqui encerra o programa.\n")
+        try:
+            janela = INTERFACE == "web" and abrir_interface(url)
+            while not janela and not PARAR.is_set():
+                time.sleep(0.5)
+        except KeyboardInterrupt:
+            pass
+        DESCONECTAR.set()                      # devolve 1x e desconecta, se estiver conectado
+        for _ in range(30):
+            if SESSAO["estado"] not in ("conectando", "conectado"):
+                break
+            time.sleep(0.2)
+        PARAR.set()
+        trabalho.join(timeout=3)
+        print("\nEncerrado.")

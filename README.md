@@ -86,6 +86,26 @@ Desligado, sobra só o acelerador. A escolha fica salva para a próxima vez.
 Taxa máxima por avião: Cessna 172 = 16x, A400M = 8x, demais = 8x
 (`TAXA_MAXIMA_POR_AVIAO`).
 
+
+## Como usar (versão nova: preparar o voo e depois conectar)
+
+1. Rode `py piloto_auxiliar_msfs.py`. A interface abre no navegador do PC (endereço
+   `http://localhost:8765`); o tablet usa o mesmo endereço com o IP do PC.
+   Com `pip install pywebview`, ela abre numa **janela própria**, sem cara de navegador.
+2. Tela **Voo**:
+   - **1. Plano de voo**: SimBrief, um arquivo `.PLN` salvo pelo EFB, só o ICAO do
+     destino, ou o GPS do avião. A escolha define o destino e a distância usados.
+   - **2. Opções**: acelerar automaticamente, informações para o tablet, alarmes
+     (e **Mais ajustes**, com todos os limites).
+   - **3. Simulador**: **Conectar ao simulador** e **Parar e desconectar** (a
+     simulação volta para 1x ao desconectar). Dá para desconectar e conectar de novo
+     sem fechar o programa.
+3. Ctrl+C no terminal (ou fechar a janela própria) encerra o programa, desconectando
+   antes.
+
+`INTERFACE = "janela"` volta à janela antiga do Windows (conecta ao abrir);
+`CONECTAR_AO_ABRIR = True` conecta sozinho ao abrir também na interface nova.
+
 ## Requisitos
 
 - Windows, com o Microsoft Flight Simulator aberto e em voo

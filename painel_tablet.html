@@ -86,7 +86,7 @@
   .botao.ic { padding: 9px 11px; display: inline-flex; align-items: center; }
   .botao.ic svg { width: 20px; height: 20px; }
   .botao:active { filter: brightness(1.3); }
-  input[type=text], input[type=password], input[type=number], textarea { background: #0c1218; color: var(--texto); border: 1px solid var(--borda);
+  input[type=text], input[type=password], input[type=number], select, textarea { background: #0c1218; color: var(--texto); border: 1px solid var(--borda);
     border-radius: 9px; padding: 10px 12px; font-size: 16px; width: 100%; font-family: inherit; user-select: text; }
   .barra { height: 8px; border-radius: 4px; background: #263241; margin: 2px 0 9px; overflow: hidden; }
   .barra > div { height: 100%; width: 0; border-radius: 4px; transition: width .3s, background .3s; }
@@ -188,6 +188,39 @@
     animation: piscaAp 1s steps(2) infinite; box-shadow: 0 4px 24px rgba(0,0,0,.6); }
   #alarmeAp small { display: block; font-size: 14px; font-weight: 600; opacity: .9; margin-top: 4px; }
   @keyframes piscaAp { 50% { background: #7f1212; } }
+  .selo.sessao { cursor: pointer; background: #7f1d1d; color: #fff; }
+  .selo.sessao.conectado { background: #14532d; }
+  .selo.sessao.conectando { background: #78350f; }
+  .passos { display: grid; grid-template-columns: 1.6fr 1fr 1fr; gap: 14px; align-items: start; }
+  @media (max-width: 1100px) { .passos { grid-template-columns: 1fr 1fr; } .passos .passo:first-child { grid-column: 1/-1; } }
+  @media (max-width: 760px) { .passos { grid-template-columns: 1fr; } }
+  .passo-cab { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .passo-cab h3 { margin: 0; }
+  .passo-n { width: 30px; height: 30px; border-radius: 50%; background: var(--ac, #2bb3a3); color: #04201d; font-weight: 800;
+    display: grid; place-items: center; flex: none; }
+  .passo-ok { margin-left: auto; color: #4cc38a; font-weight: 700; font-size: 13px; }
+  .passo-corpo { margin-top: 10px; min-height: 120px; }
+  .passo-resumo { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: rgba(43,179,163,.1); border: 1px solid rgba(43,179,163,.35); font-size: 14px; }
+  .linha-form { display: flex; gap: 8px; margin: 6px 0; }
+  .linha-form input { flex: 1; }
+  .lista-pln { display: flex; flex-direction: column; gap: 6px; max-height: 300px; overflow: auto; }
+  .lista-pln .item { cursor: pointer; }
+  .lista-pln .item.escolhido { outline: 2px solid var(--ac, #2bb3a3); }
+  .chave { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; cursor: pointer; border-bottom: 1px solid rgba(255,255,255,.06); }
+  .chave input { display: none; }
+  .chave > span { flex: none; width: 46px; height: 26px; border-radius: 13px; background: #3a4757; position: relative; transition: .2s; margin-top: 2px; }
+  .chave > span::after { content: ""; position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: .2s; }
+  .chave input:checked + span { background: var(--ac, #2bb3a3); }
+  .chave input:checked + span::after { left: 23px; }
+  .sessao-grande { font: 800 26px system-ui, sans-serif; margin: 4px 0 6px; color: #ff6b6b; letter-spacing: .5px; }
+  .sessao-grande.conectado { color: #4cc38a; } .sessao-grande.conectando { color: #e9a23b; }
+  .botao-grande { width: 100%; border: 0; border-radius: 14px; padding: 18px 12px; font: 800 18px system-ui, sans-serif; color: #fff; cursor: pointer; margin-top: 8px; }
+  .botao-grande.verde { background: linear-gradient(180deg, #22a06b, #157a50); }
+  .botao-grande.vermelho { background: linear-gradient(180deg, #d64545, #a12c2c); }
+  .botao-grande:disabled { opacity: .35; cursor: default; }
+  .aj-grupos { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; align-items: start; }
+  .aj-campo { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid rgba(255,255,255,.06); }
+  .aj-campo input[type=number], .aj-campo select { width: 96px; text-align: right; }
   .rot { color: var(--fraco); font-size: 12px; text-transform: uppercase; letter-spacing: .5px; font-weight: 700; }
   .eventos { font-family: Consolas, "Roboto Mono", monospace; font-size: 13px; max-height: 40vh; overflow-y: auto; }
   .eventos div { padding: 3px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -213,13 +246,14 @@
 <div class="tablet">
   <!-- ===== topo ===== -->
   <div class="topo">
-    <div class="esq"><span class="selo" id="tpTaxa">SIM --</span><span class="selo pot" id="tpPot" style="display:none"></span><span class="aviao" id="tpAviao">Flight Bag</span></div>
+    <div class="esq"><span class="selo sessao" id="tpSessao" onclick="abrir('voo')">DESCONECTADO</span><span class="selo" id="tpTaxa">SIM --</span><span class="selo pot" id="tpPot" style="display:none"></span><span class="aviao" id="tpAviao">Flight Bag</span></div>
     <div class="dir"><span id="tpData">---</span><span class="ponto" id="tpPonto" title="conexão com o PC"></span></div>
   </div>
 
   <div class="meio">
     <!-- ===== trilho de apps ===== -->
     <nav class="trilho" id="trilho">
+      <button data-app="voo" title="Voo: preparar e conectar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v7"/><path d="M6.3 7.3a8 8 0 1 0 11.4 0"/></svg></button>
       <button data-app="inicio" class="ativo" title="Início"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg></button>
       <button data-app="plano" title="Plano de voo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="6" r="2.2"/><circle cx="18" cy="18" r="2.2"/><path d="M8.2 6H15a3 3 0 0 1 0 6H9a3 3 0 0 0 0 6h6.8"/></svg></button>
       <button data-app="mapa" title="Mapa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/></svg></button>
@@ -234,11 +268,48 @@
       <button data-app="diario" title="Diário de bordo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/><path d="M9 8h6"/></svg></button>
       <div class="sep"></div>
       <button data-app="piloto" title="Piloto auxiliar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="13" r="8"/><path d="M12 13l4-4M12 5V3M9 3h6"/></svg></button>
+      <button data-app="ajustes" title="Ajustes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></button>
       <div class="icao" id="trDestino"></div>
     </nav>
 
     <div class="telas">
       <!-- ===== INÍCIO ===== -->
+      <!-- ===== VOO: preparar e conectar ===== -->
+      <section class="tela" id="t-voo">
+        <div class="cab"><h1>Voo</h1><span class="dica" id="vEndereco"></span></div>
+        <div class="corpo">
+          <div class="passos">
+            <div class="cartao passo"><div class="passo-cab"><span class="passo-n">1</span><h3>Plano de voo</h3><span class="passo-ok" id="vOk1"></span></div>
+              <div class="abas-lista" id="vTipos">
+                <button data-tipo="simbrief" onclick="vMostrarTipo('simbrief')">SimBrief</button>
+                <button data-tipo="pln" onclick="vMostrarTipo('pln')">Arquivo .PLN</button>
+                <button data-tipo="destino" onclick="vMostrarTipo('destino')">Só o destino</button>
+                <button data-tipo="gps" onclick="vMostrarTipo('gps')">GPS do avião</button></div>
+              <div id="vTipoCorpo" class="passo-corpo"></div>
+              <div class="passo-resumo" id="vResumo"></div></div>
+            <div class="cartao passo"><div class="passo-cab"><span class="passo-n">2</span><h3>Opções</h3></div>
+              <label class="chave"><input type="checkbox" id="vAuto" onchange="vOpcao({taxa_manual: !this.checked})"><span></span>
+                <div><b>Acelerar automaticamente</b><div class="dica">O programa sobe e desce a taxa conforme a estabilidade</div></div></label>
+              <label class="chave"><input type="checkbox" id="vColeta" onchange="vOpcao({coleta: this.checked})"><span></span>
+                <div><b>Informações para o tablet</b><div class="dica">Clima, combustível, rádios, potência…</div></div></label>
+              <div class="dica" style="margin-top:6px" id="vAlarmes"></div>
+              <button class="botao" style="margin-top:8px" onclick="abrir('ajustes')">Mais ajustes</button></div>
+            <div class="cartao passo conexao" id="vConexao"><div class="passo-cab"><span class="passo-n">3</span><h3>Simulador</h3></div>
+              <div class="sessao-grande" id="vSessao">DESCONECTADO</div>
+              <div class="dica" id="vSessaoMsg" style="min-height:2.6em"></div>
+              <button class="botao-grande verde" id="vConectar" onclick="vConectar()">Conectar ao simulador</button>
+              <button class="botao-grande vermelho" id="vDesconectar" onclick="vDesconectar()">Parar e desconectar</button>
+              <div class="dica" style="margin-top:8px">Ao desconectar, a simulação volta para 1x.</div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== AJUSTES ===== -->
+      <section class="tela" id="t-ajustes">
+        <div class="cab"><h1>Ajustes</h1><button class="botao ac" onclick="salvarAjustes()">Salvar</button></div>
+        <div class="corpo"><div id="ajGrupos" class="aj-grupos"></div></div>
+      </section>
+
       <section class="tela ativa" id="t-inicio">
         <div class="corpo">
           <div class="relogio"><div class="h" id="inHora">--:--</div><div class="d" id="inData">hora local no simulador</div></div>
@@ -558,11 +629,15 @@ function abrir(nome) {
   if (nome === "calc" && estado && !$("dAtual").value) usarDadosAtuais();
   if (nome === "aeroportos") { desenharAtalhos(); if (!apAtual) buscarAeroporto(planoAtual ? planoAtual.destino : null, !planoAtual); }
   if (nome === "diario") carregarDiario();
+  if (nome === "voo") carregarVoo();
+  if (nome === "ajustes") carregarAjustes();
   if (nome === "cartas" && !caAtual) { const dst = planoAtual ? planoAtual.destino || "" : ""; buscarCartas(/^S/i.test(dst) ? dst : ""); }
   if (estado) desenhar(estado);
 }
 function modoDivisao(m) { $("dividido").className = "dividido " + m; guardar("divisao", m); setTimeout(() => mapa && mapa.invalidateSize(), 60); }
 modoDivisao(ler("divisao", ""));
+fetch("/api/voo", { cache: "no-store" }).then(r => r.json()).then(j => { voo = j; vTipoAberto = j.escolha.tipo; vEscolhaVista = j.escolha.versao;
+  if (j.sessao.estado !== "conectado") abrir("voo"); else desenharVoo(); }).catch(() => {});
 
 /* ================= comandos ================= */
 function aviso(t) { const a = $("aviso"); a.textContent = t; a.classList.add("ativo"); clearTimeout(a._t);
@@ -966,6 +1041,136 @@ function svgPerfil(p, s) {
     <div class="dica" style="display:flex;justify-content:space-between"><span>teto do gráfico ${Math.round(altMax / 100) * 100} ft · vento previsto em cima (direção/nós)</span><span>${fmt(total, 0, " NM")}</span></div>`;
 }
 
+/* ================= Voo: preparar o plano e conectar ================= */
+let voo = null, vTipoAberto = null, vPlns = null, vEscolhaVista = null;
+async function carregarVoo() {
+  try { voo = await (await fetch("/api/voo", { cache: "no-store" })).json(); } catch (e) { return; }
+  if (!vTipoAberto) vTipoAberto = voo.escolha.tipo;
+  desenharVoo();
+}
+function vMostrarTipo(t) { vTipoAberto = t; if (t === "pln" && !vPlns) vCarregarPlns(); desenharVoo(); }
+async function vCarregarPlns() {
+  try { vPlns = (await (await fetch("/api/plns", { cache: "no-store" })).json()).arquivos; } catch (e) { vPlns = []; }
+  desenharVoo();
+}
+async function vEscolher(corpo) {
+  try {
+    const j = await (await fetch("/api/plano_escolha", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(corpo) })).json();
+    aviso(j.mensagem); if (j.voo) { voo = j.voo; desenharVoo(); }
+  } catch (e) { aviso("Sem resposta do PC"); }
+}
+async function vSimbrief() {
+  const u = $("vSbUsuario").value.trim(); if (!u) return aviso("Digite seu usuário ou Pilot ID do SimBrief");
+  aviso("Carregando o SimBrief…");
+  try {
+    const j = await (await fetch("/api/simbrief", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ usuario: u }) })).json();
+    mostrarPlano(j);
+    if (j.erro) { aviso(j.erro); await carregarVoo(); return; }
+    await vEscolher({ tipo: "simbrief" });
+  } catch (e) { aviso("Sem resposta do PC"); }
+}
+async function vOpcao(corpo) {
+  try { const j = await (await fetch("/api/opcoes", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(corpo) })).json(); voo = j.voo; desenharVoo(); } catch (e) { aviso("Sem resposta do PC"); }
+}
+async function vConectar() {
+  try { const j = await (await fetch("/api/conectar", { method: "POST" })).json(); aviso(j.mensagem); } catch (e) { aviso("Sem resposta do PC"); }
+  setTimeout(carregarVoo, 300);
+}
+async function vDesconectar() {
+  if (!confirm("Parar e desconectar do simulador? A simulação volta para 1x.")) return;
+  try { const j = await (await fetch("/api/desconectar", { method: "POST" })).json(); aviso(j.mensagem); } catch (e) { aviso("Sem resposta do PC"); }
+  setTimeout(carregarVoo, 300);
+}
+function quandoTxt(t) { return t ? new Date(t * 1000).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : ""; }
+function desenharVoo() {
+  if (!voo) return;
+  const e = voo.escolha, t = vTipoAberto || e.tipo;
+  document.querySelectorAll("#vTipos button").forEach(b => { b.classList.toggle("ativa", b.dataset.tipo === t);
+    b.textContent = b.textContent.replace(" ✓", "") + (b.dataset.tipo === e.tipo ? " ✓" : ""); });
+  let h = "";
+  if (t === "simbrief") {
+    const sb = voo.simbrief;
+    h = `<div class="dica">Carrega o último voo gerado no SimBrief (rota completa, perfil e combustível).</div>
+      <div class="linha-form"><input type="text" id="vSbUsuario" placeholder="Usuário ou Pilot ID do SimBrief" value="${esc(sb.usuario || "")}">
+      <button class="botao ac" onclick="vSimbrief()">Carregar</button></div>
+      ${sb.carregado ? `<div class="dica">Último carregado: <b>${esc(sb.origem || "?")} → ${esc(sb.destino || "?")}</b>${num(sb.distancia_nm) ? " · " + fmt(sb.distancia_nm, 0, " NM") : ""}
+        ${e.tipo !== "simbrief" ? ` <button class="botao" onclick="vEscolher({tipo:'simbrief'})">Usar este</button>` : ""}</div>` : ""}
+      ${sb.erro ? `<div class="erro">${esc(sb.erro)}</div>` : ""}`;
+  } else if (t === "pln") {
+    h = `<div class="dica">Planos salvos pelo EFB do simulador (ícone de disquete). Procuro na pasta planos do Fsbot, Documentos, Área de Trabalho e Downloads.
+      <button class="botao" style="margin-left:6px" onclick="vCarregarPlns()">Atualizar lista</button></div>`;
+    if (!vPlns) h += `<div class="dica">Procurando…</div>`;
+    else if (!vPlns.length) h += `<div class="erro">Nenhum arquivo .PLN encontrado.</div>`;
+    else h += `<div class="lista-pln">` + vPlns.map(f => `<div class="item ${e.tipo === "pln" && e.arquivo === f.arquivo ? "escolhido" : ""}"
+        onclick='vEscolher({tipo:"pln", arquivo:${JSON.stringify(f.arquivo)}})'>
+        <span class="nome">${f.erro ? "⚠ " : ""}<b>${esc(f.origem || "?")} → ${esc(f.destino || "?")}</b> · ${esc(f.nome)}</span>
+        <span class="acao">${f.erro ? "não li" : fmt(f.distancia_nm, 0, " NM")} · ${quandoTxt(f.salvo_em)}</span></div>`).join("") + `</div>`;
+  } else if (t === "destino") {
+    h = `<div class="dica">Sem rota: só o aeroporto de destino. A distância é em linha reta até ele.</div>
+      <div class="linha-form"><input type="text" id="vDestino" placeholder="ICAO do destino (ex.: SBGR)" value="${esc(voo.destino.icao || "")}"
+        onkeydown="if(event.key==='Enter')vEscolher({tipo:'destino', destino:this.value})">
+      <button class="botao ac" onclick="vEscolher({tipo:'destino', destino:$('vDestino').value})">Usar</button></div>
+      ${voo.base_pronta ? "" : `<div class="dica">A base de aeroportos ainda está carregando…</div>`}`;
+  } else {
+    h = `<div class="dica">Sem plano no programa: usa o que o GPS/FMS do avião informar (próximo fixo e destino).
+      No A400M o destino pode não aparecer; salve o plano no EFB e use "Arquivo .PLN".</div>
+      ${e.tipo !== "gps" ? `<button class="botao ac" style="margin-top:8px" onclick="vEscolher({tipo:'gps'})">Usar o GPS do avião</button>` : ""}`;
+  }
+  /* não redesenha o formulário enquanto você digita */
+  const foco = document.activeElement && document.activeElement.id;
+  if (!(foco === "vSbUsuario" || foco === "vDestino") || $("vTipoCorpo").dataset.tipo !== t) {
+    $("vTipoCorpo").innerHTML = h; $("vTipoCorpo").dataset.tipo = t;
+  }
+  const r = { simbrief: voo.simbrief.carregado ? `SimBrief: ${voo.simbrief.origem || "?"} → ${voo.simbrief.destino || "?"}` : "SimBrief (ainda sem plano carregado)",
+    pln: voo.pln.arquivo ? `Arquivo ${voo.pln.arquivo}: ${voo.pln.origem || "?"} → ${voo.pln.destino || "?"}` : "Arquivo .PLN",
+    destino: voo.destino.icao ? `Destino ${voo.destino.icao} (linha reta)` : "Destino manual", gps: "GPS do avião" }[e.tipo];
+  $("vResumo").innerHTML = `Plano deste voo: <b>${esc(r)}</b>`;
+  $("vOk1").textContent = (e.tipo === "simbrief" && !voo.simbrief.carregado) ? "" : "✓ escolhido";
+  $("vAuto").checked = !voo.opcoes.taxa_manual; $("vColeta").checked = voo.opcoes.coleta;
+  const al = [voo.opcoes.verificar_ap && "piloto automático", voo.opcoes.verificar_rota && "desvio da rota", voo.opcoes.verificar_stall && "stall"].filter(Boolean);
+  $("vAlarmes").textContent = al.length ? "Alarmes ligados: " + al.join(", ") + "." : "Alarmes desligados.";
+  $("vEndereco").textContent = voo.endereco ? "Tablet: " + voo.endereco : "";
+  desenharSessao(voo.sessao.estado, voo.sessao.mensagem);
+  /* a fonte da tela Rota acompanha a escolha */
+  if (vEscolhaVista !== e.versao) { vEscolhaVista = e.versao; const f = e.tipo === "simbrief" ? "simbrief" : "sim"; if (f !== fontePlano) escolherFonte(f); }
+}
+function desenharSessao(st, msg) {
+  const nomes = { desconectado: "DESCONECTADO", conectando: "CONECTANDO…", conectado: "CONECTADO", erro: "NÃO CONECTOU" };
+  const sel = $("tpSessao"); sel.textContent = nomes[st] || st; sel.className = "selo sessao " + st;
+  if (!$("vSessao")) return;
+  $("vSessao").textContent = nomes[st] || st; $("vSessao").className = "sessao-grande " + st;
+  $("vSessaoMsg").textContent = msg || "";
+  $("vConectar").disabled = st === "conectando" || st === "conectado";
+  $("vDesconectar").disabled = !(st === "conectando" || st === "conectado");
+}
+setInterval(() => { if (telaAtual === "voo") carregarVoo(); }, 3000);
+
+/* ================= Ajustes ================= */
+let ajCampos = null;
+async function carregarAjustes() {
+  try { ajCampos = (await (await fetch("/api/ajustes", { cache: "no-store" })).json()).campos; } catch (e) { return; }
+  const grupos = {};
+  ajCampos.forEach(c => (grupos[c.grupo] = grupos[c.grupo] || []).push(c));
+  $("ajGrupos").innerHTML = Object.entries(grupos).map(([g, cs]) => `<div class="cartao"><h3>${esc(g)}</h3>` + cs.map(c => {
+    const id = "aj_" + c.nome.replace(/\W/g, "_");
+    if (c.tipo === "booleano") return `<label class="chave"><input type="checkbox" id="${id}" ${c.valor ? "checked" : ""}><span></span><div>${esc(c.rotulo)}</div></label>`;
+    const campo = c.opcoes ? `<select id="${id}">${c.opcoes.map(o => `<option ${+o === +c.valor ? "selected" : ""}>${o}</option>`).join("")}</select>`
+      : `<input type="number" id="${id}" value="${c.valor}" step="${c.passo}" min="${c.min}" max="${c.max}">`;
+    return `<div class="aj-campo"><span>${esc(c.rotulo)}</span>${campo}</div>`;
+  }).join("") + `</div>`).join("");
+}
+async function salvarAjustes() {
+  if (!ajCampos) return;
+  const valores = {};
+  ajCampos.forEach(c => { const el = $("aj_" + c.nome.replace(/\W/g, "_")); if (!el) return;
+    valores[c.nome] = c.tipo === "booleano" ? el.checked : el.value; });
+  try { const j = await (await fetch("/api/ajustes", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ valores }) })).json(); aviso(j.mensagem); carregarAjustes(); } catch (e) { aviso("Sem resposta do PC"); }
+}
+
 /* ================= alarme do piloto automático ================= */
 let somAp = null, ctxAudio = null;
 document.addEventListener("pointerdown", () => {          /* o navegador só deixa tocar som depois de um toque */
@@ -1364,6 +1569,8 @@ function dataUtc(f) {
 
 function desenhar(s) {
   estado = s; const f = s.efb || {};
+  if (s.sessao) desenharSessao(s.sessao, s.sessao_msg);
+  if (s.plano_escolha && s.plano_escolha.versao !== vEscolhaVista && vEscolhaVista !== null) carregarVoo();
   const avisos = [];
   if (s.stall_alarme) avisos.push("STALL!");
   if (s.ap_alarme) avisos.push("PILOTO AUTOMÁTICO DESLIGOU");
