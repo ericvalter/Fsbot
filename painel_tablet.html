@@ -1161,7 +1161,7 @@ function desenharSessao(st, msg) {
   $("vConectar").disabled = st === "conectando" || st === "conectado";
   $("vDesconectar").disabled = !(st === "conectando" || st === "conectado");
 }
-setInterval(() => { if (telaAtual === "voo") carregarVoo(); }, 3000);
+let sessaoVista = null;            /* a tela Voo se atualiza quando a sessão muda (aviso do PC) */
 
 /* ================= Painel (igual ao terminal) ================= */
 function ansiParaHtml(t) {
@@ -1186,7 +1186,7 @@ async function carregarPainel() {
     if (noFim) pre.scrollTop = pre.scrollHeight;
   } catch (e) {}
 }
-setInterval(() => { if (telaAtual === "painel") carregarPainel(); }, 1000);
+/* a tela Painel se atualiza a cada aviso do PC (sem consultas fixas) */
 
 /* ================= Ajustes ================= */
 async function postAviso(url, corpo) {
@@ -1614,6 +1614,9 @@ function dataUtc(f) {
 function desenhar(s) {
   estado = s; const f = s.efb || {};
   if (s.sessao) desenharSessao(s.sessao, s.sessao_msg);
+  if (telaAtual === "voo" && (s.sessao !== sessaoVista || s.sessao_msg !== desenhar._msgVista)) carregarVoo();
+  sessaoVista = s.sessao; desenhar._msgVista = s.sessao_msg;
+  if (telaAtual === "painel") carregarPainel();
   if (s.plano_escolha && s.plano_escolha.versao !== vEscolhaVista && vEscolhaVista !== null) carregarVoo();
   const avisos = [];
   if (s.stall_alarme) avisos.push("STALL!");
@@ -1726,18 +1729,33 @@ function desenhar(s) {
   }
 }
 
-async function atualizar() {
-  try {
-    const s = await (await fetch("/api/estado", { cache: "no-store" })).json();
+/* O PC empurra o estado quando algo muda (Server-Sent Events): conectado, até 2x por
+   segundo; desconectado, nada trafega até alguém conectar ou mudar algo. */
+let canal = null;
+function abrirCanal() {
+  if (!window.EventSource) return atualizarAntigo();           /* navegador muito antigo */
+  canal = new EventSource("/api/eventos");
+  canal.onmessage = ev => {
     falhas = 0; $("desconectado").classList.remove("ativo"); $("tpPonto").classList.add("on");
-    desenhar(s);
-  } catch (e) { $("tpPonto").classList.remove("on"); if (++falhas >= 4) $("desconectado").classList.add("ativo"); }
-  /* desconectado, não há o que atualizar: só confere a cada 3 s se conectou */
-  setTimeout(atualizar, estado && estado.sessao && estado.sessao !== "conectado" ? 3000 : 500);
+    try { desenhar(JSON.parse(ev.data)); } catch (e) {}
+  };
+  canal.onopen = () => { falhas = 0; $("tpPonto").classList.add("on"); };
+  canal.onerror = () => {                                      /* o navegador reconecta sozinho */
+    $("tpPonto").classList.remove("on");
+    if (++falhas >= 3) $("desconectado").classList.add("ativo");
+  };
+}
+async function atualizarAntigo() {
+  try { desenhar(await (await fetch("/api/estado", { cache: "no-store" })).json()); falhas = 0; } catch (e) {}
+  setTimeout(atualizarAntigo, estado && estado.sessao !== "conectado" ? 3000 : 500);
+}
+async function atualizar() {                                    /* uma leitura na hora, ao abrir */
+  try { desenhar(await (await fetch("/api/estado", { cache: "no-store" })).json()); } catch (e) {}
 }
 
 carregarPlano(false);
 atualizar();
+abrirCanal();
 setInterval(() => { if (telaAtual === "clima") carregarClima(); }, 10 * 60 * 1000);
 </script>
 </body>

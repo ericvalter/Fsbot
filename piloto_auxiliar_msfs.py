@@ -814,8 +814,20 @@ VERDE, AMARELO, VERMELHO, CINZA, NEGRITO, RESET = (
 eventos = deque(maxlen=12)
 
 
+MUDANCA = threading.Condition()  # acorda as telas abertas quando algo muda
+VERSAO = {"n": 0}
+
+
+def avisar_mudanca():
+    """Avisa as telas (empurrão): sem isso, desconectado, nada é enviado."""
+    with MUDANCA:
+        VERSAO["n"] += 1
+        MUDANCA.notify_all()
+
+
 def registrar(msg, cor=""):
     eventos.append(f"{CINZA}{datetime.now():%H:%M:%S}{RESET}  {cor}{msg}{RESET}")
+    avisar_mudanca()
 
 
 def fmt(v, sufixo="°", casas=1, largura=7):
@@ -1935,6 +1947,34 @@ def iniciar_servidor_web():
             self.end_headers()
             self.wfile.write(corpo)
 
+        def transmitir(self, endereco):
+            """Canal aberto (Server-Sent Events): o programa manda o estado quando muda.
+            Conectado: até 2 vezes por segundo. Desconectado: só quando algo acontece
+            (mais um sinal de vida a cada 60 s, para descobrir telas que fecharam)."""
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            visto = -1
+            try:
+                while not PARAR.is_set():
+                    if SESSAO["estado"] == "conectado":
+                        time.sleep(0.5)                      # dados ao vivo do simulador
+                    else:
+                        with MUDANCA:
+                            if VERSAO["n"] == visto:
+                                MUDANCA.wait(timeout=60)     # dorme até alguma mudança
+                        if VERSAO["n"] == visto and SESSAO["estado"] != "conectado":
+                            self.wfile.write(b": vivo\n\n")  # comentário: a página ignora
+                            self.wfile.flush()
+                            continue
+                    visto = VERSAO["n"]
+                    corpo = json.dumps(estado_para_web(endereco), ensure_ascii=False, default=str)
+                    self.wfile.write(f"data: {corpo}\n\n".encode("utf-8"))
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                pass                                         # a tela fechou
+
         def do_GET(self):
             url = urlparse(self.path)
             try:
@@ -1943,6 +1983,8 @@ def iniciar_servidor_web():
                         self.responder(200, f.read(), "text/html; charset=utf-8")
                 elif url.path == "/api/estado":
                     self.responder(200, estado_para_web(endereco))
+                elif url.path == "/api/eventos":
+                    self.transmitir(endereco)
                 elif url.path == "/api/plano":
                     forcar = "recarregar" in parse_qs(url.query)
                     pl = obter_plano(forcar)
@@ -2065,6 +2107,7 @@ def iniciar_servidor_web():
                     salvar_ajustes()
                 except Exception:
                     pass
+                avisar_mudanca()
                 self.responder(200, {"ok": True, "voo": resumo_voo()})
             elif self.path == "/api/comando":
                 acao = corpo.get("acao")
@@ -2773,6 +2816,7 @@ def rodar_em_segundo_plano():
         else:
             SESSAO.update(estado="desconectado", desde=None, aviao=None,
                           mensagem="Desconectado. Prepare o próximo voo e conecte de novo.")
+        avisar_mudanca()
 
 
 def pedir_conexao():
@@ -2780,6 +2824,7 @@ def pedir_conexao():
         return False, "Já está conectado."
     SESSAO.update(estado="conectando", mensagem="Procurando o simulador…")
     CONECTAR.set()
+    avisar_mudanca()
     return True, "Conectando…"
 
 
@@ -2788,6 +2833,7 @@ def pedir_desconexao():
         return False, "Não está conectado."
     SESSAO["mensagem"] = "Desconectando (voltando para 1x)…"
     DESCONECTAR.set()
+    avisar_mudanca()
     return True, "Desconectando…"
 
 
