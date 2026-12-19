@@ -1949,10 +1949,12 @@ def iniciar_servidor_web():
                     self.responder(200, {"usuario": SIMBRIEF_USUARIO, "erro": pl["erro"],
                                          "plano": pl["dados"]})
                 elif url.path == "/api/aeroporto":
+                    garantir_bases()
                     q = parse_qs(url.query)
                     self.responder(200, info_aeroporto((q.get("icao") or [""])[0],
                                                        perto="perto" in q))
                 elif url.path == "/api/navaids":
+                    garantir_bases()
                     q = parse_qs(url.query)
                     try:
                         caixa = [float((q.get(k) or ["x"])[0]) for k in ("s", "w", "n", "e")]
@@ -1961,6 +1963,7 @@ def iniciar_servidor_web():
                     self.responder(200, {"estado_base": BASE.estado,
                                          "navaids": BASE.navaids_na_area(*caixa) if caixa else []})
                 elif url.path == "/api/espacos":
+                    garantir_bases()
                     q = parse_qs(url.query)
                     try:
                         caixa = [float((q.get(k) or ["x"])[0]) for k in ("s", "w", "n", "e")]
@@ -2163,13 +2166,18 @@ def ligar_coleta():
         ULTIMO["endereco_web"] = endereco
         registrar(f"Tablet ligado: abra {endereco} no navegador (mesmo Wi-Fi).", VERDE)
     USAR_WEB = True
-    if not DADOS_BAIXADOS["ok"]:
-        DADOS_BAIXADOS["ok"] = True
-        if SIMBRIEF_USUARIO:
-            threading.Thread(target=obter_plano, args=(True,), daemon=True).start()
-        BASE.carregar_em_segundo_plano()
-        ESPACOS.carregar_em_segundo_plano()
     return True
+
+
+def garantir_bases():
+    """Carrega a base de aeroportos e os espaços aéreos na primeira vez que forem
+    necessários (ao conectar ou ao usar algo que precise deles), nunca ao abrir."""
+    if DADOS_BAIXADOS["ok"]:
+        return
+    DADOS_BAIXADOS["ok"] = True
+    BASE.carregar_em_segundo_plano()
+    ESPACOS.carregar_em_segundo_plano()
+    threading.Thread(target=CARTAS.limpar_antigas, daemon=True).start()
 
 
 def desligar_coleta():
@@ -2242,6 +2250,11 @@ def main():
     leituras = 0
     e["aviao"] = texto(ler(aq, "TITLE")) or nome_aviao or None
     registrar("Conectado ao simulador.", VERDE)
+    garantir_bases()
+    if PLANO_ESCOLHA["tipo"] == "simbrief" and not plano["dados"] and SIMBRIEF_USUARIO:
+        threading.Thread(target=obter_plano, args=(True,), daemon=True).start()
+    if PLANO_ESCOLHA["tipo"] == "destino" and DESTINO_LAT is None:
+        threading.Thread(target=restaurar_escolha_plano, daemon=True).start()
     ULTIMO["e"] = e
     SESSAO.update(estado="conectado", desde=time.time(), aviao=e["aviao"],
                   mensagem=f"Conectado: {e['aviao'] or 'avião não identificado'}")
@@ -2796,6 +2809,8 @@ def listar_plns(limite=20):
     saida = []
     for c in achados:
         chave = (c, os.path.getmtime(c))
+        if chave not in _CACHE_PLNS and len(_CACHE_PLNS) > 60:
+            _CACHE_PLNS.clear()                      # não deixa o cache crescer sem limite
         if chave not in _CACHE_PLNS:
             try:
                 p = efbd.ler_pln(c)
@@ -2824,7 +2839,14 @@ def aplicar_escolha_plano(tipo, arquivo=None, destino=None, salvar=True):
     if tipo == "destino":
         icao = re.sub(r"[^A-Z0-9]", "", (destino or "").upper())[:4]
         if not BASE.pronta:
-            return False, "A base de aeroportos ainda está carregando. Tente em alguns segundos."
+            garantir_bases()                       # carrega agora (desconectado não carrega sozinho)
+            for _ in range(150):
+                if BASE.pronta or BASE.estado == "erro":
+                    break
+                time.sleep(0.1)
+        if not BASE.pronta:
+            return False, ("Não consegui carregar a base de aeroportos: " + BASE.erro if BASE.estado == "erro"
+                           else "A base de aeroportos ainda está baixando. Tente de novo em instantes.")
         ap = BASE.aeroportos.get(icao)
         if not ap:
             return False, f"Aeroporto {icao or '?'} não encontrado."
@@ -2859,6 +2881,8 @@ def aplicar_escolha_plano(tipo, arquivo=None, destino=None, salvar=True):
 def restaurar_escolha_plano():
     """Na abertura: refaz a escolha salva (o destino manual espera a base de aeroportos)."""
     pe = dict(PLANO_ESCOLHA)
+    if pe["tipo"] == "destino" and not DADOS_BAIXADOS["ok"]:
+        return                                   # resolve ao conectar (sem carregar nada agora)
     if pe["tipo"] == "destino":
         for _ in range(240):
             if BASE.pronta or BASE.estado == "erro" or PARAR.is_set():
@@ -2964,7 +2988,7 @@ if __name__ == "__main__":
     ligar_coleta()                         # o servidor é a própria interface
     if not coleta:
         desligar_coleta()
-    threading.Thread(target=restaurar_escolha_plano, daemon=True).start()
+    restaurar_escolha_plano()
     trabalho = threading.Thread(target=rodar_em_segundo_plano, daemon=True)
     trabalho.start()
     url = f"http://localhost:{PORTA_WEB}/"

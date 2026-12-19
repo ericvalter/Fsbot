@@ -13,8 +13,11 @@ Dados oficiais do DECEA (Brasil) para o tablet.
 Só usa a biblioteca padrão do Python.
 """
 
+import base64
 import json
 import os
+import sys
+from array import array
 import re
 import threading
 import time
@@ -108,6 +111,34 @@ def converter_feicao(f, tipo):
             "caixa": [min(lats), min(lons), max(lats), max(lons)], "aneis": aneis}
 
 
+def compactar(c, passo=0.0005):
+    """Guarda os anéis como array de floats (lat, lon, lat, lon…), sem pontos a menos de
+    ~50 m do anterior: usa ~20 vezes menos memória que listas de listas."""
+    aneis = []
+    for anel in c.get("aneis") or []:
+        if isinstance(anel, str):                                    # formato 3: binário em base64
+            plano = array("f")
+            plano.frombytes(base64.b64decode(anel))
+            if sys.byteorder == "big":
+                plano.byteswap()
+            if len(plano) >= 6:
+                aneis.append(plano)
+            continue
+        if anel and not isinstance(anel[0], (list, tuple)):          # formato 2: lat, lon, lat…
+            anel = [(anel[k], anel[k + 1]) for k in range(0, len(anel) - 1, 2)]
+        plano = array("f")
+        ult = None
+        for i, (lat, lon) in enumerate(anel):
+            ultimo_ponto = i == len(anel) - 1
+            if ult and not ultimo_ponto and abs(lat - ult[0]) < passo and abs(lon - ult[1]) < passo:
+                continue
+            plano.extend((lat, lon))
+            ult = (lat, lon)
+        if len(plano) >= 6:
+            aneis.append(plano)
+    return dict(c, aneis=aneis)
+
+
 class EspacosAereos:
     def __init__(self, pasta=None, dias_validade=28):
         self.pasta = pasta or os.path.join(PASTA, "dados_aeroportos")
@@ -137,10 +168,22 @@ class EspacosAereos:
                 erros.append(f"{tipo}: {ex}")
         if not feicoes:
             raise RuntimeError("; ".join(erros) or "nenhum espaço aéreo recebido")
+        self._gravar(feicoes, erros)
+
+    def _gravar(self, feicoes, erros=None):
+        """Grava as áreas com anéis achatados (lat, lon, lat, lon…): o arquivo carrega com
+        muito menos memória temporária."""
+        def binario(a):
+            plano = a if isinstance(a, array) else array("f", [v for p in a for v in p])
+            if sys.byteorder == "big":
+                plano = array("f", plano)
+                plano.byteswap()
+            return base64.b64encode(plano.tobytes()).decode("ascii")
+        leves = [dict(c, aneis=[binario(a) for a in c["aneis"]]) for c in feicoes]
         os.makedirs(self.pasta, exist_ok=True)
         with open(self.arquivo + ".tmp", "w", encoding="utf-8") as f:
-            json.dump({"baixado": time.time(), "erros": erros, "feicoes": feicoes}, f,
-                      ensure_ascii=False, separators=(",", ":"))
+            json.dump({"baixado": time.time(), "formato": 3, "erros": erros or [], "feicoes": leves},
+                      f, ensure_ascii=False, separators=(",", ":"))
         os.replace(self.arquivo + ".tmp", self.arquivo)
 
     def carregar(self):
@@ -156,7 +199,16 @@ class EspacosAereos:
                     self.erro = f"usando cópia antiga ({ex})"
             with open(self.arquivo, encoding="utf-8") as f:
                 dados = json.load(f)
-            feicoes = dados.get("feicoes") or []
+            brutas = dados.get("feicoes") or []
+            antigo = dados.get("formato") != 3
+            feicoes = []
+            while brutas:                               # converte e libera uma área por vez
+                feicoes.append(compactar(brutas.pop()))
+            del dados, brutas
+            if antigo:                                  # arquivo antigo: regrava no formato leve,
+                mtime = os.path.getmtime(self.arquivo)  # mantendo a data (validade de 28 dias)
+                self._gravar(feicoes)
+                os.utime(self.arquivo, (mtime, mtime))
             feicoes.sort(key=lambda c: ORDEM_DESENHO.get(c["tipo"], 9))
             self.feicoes = feicoes
             self.estado = "pronto"
@@ -172,7 +224,8 @@ class EspacosAereos:
                 continue
             if tipos and c["tipo"] not in tipos:
                 continue
-            saida.append(c)
+            saida.append(dict(c, aneis=[[[round(a[k], 4), round(a[k + 1], 4)] for k in range(0, len(a), 2)]
+                                        for a in c["aneis"]]))
         return saida
 
 
@@ -193,6 +246,19 @@ class CartasAisweb:
         self.chave, self.senha = "", ""
         self._listas = {}          # icao -> (hora, resultado)
         self._links = {}           # id -> link do PDF
+
+    def limpar_antigas(self, dias=60):
+        """Apaga PDFs de cartas não abertos há mais de 'dias' (o cache no disco não cresce sem fim)."""
+        apagadas = 0
+        try:
+            for nome in os.listdir(self.pasta):
+                c = os.path.join(self.pasta, nome)
+                if nome.lower().endswith((".pdf", ".tmp")) and time.time() - os.path.getatime(c) > dias * 86400:
+                    os.remove(c)
+                    apagadas += 1
+        except OSError:
+            pass
+        return apagadas
 
     def configurada(self):
         return bool(self.chave and self.senha)
@@ -253,6 +319,8 @@ class CartasAisweb:
             publico = [{k: v for k, v in c.items() if k != "link"} for c in cartas]
             res = {"icao": icao, "erro": None if cartas else "Nenhuma carta publicada para este aeródromo.",
                    "cartas": publico}
+            if len(self._listas) > 30:
+                self._listas.pop(next(iter(self._listas)))
             self._listas[icao] = (time.time(), res)
             return res
         except Exception as ex:

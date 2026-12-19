@@ -618,7 +618,7 @@ async function carregarPln() {
   try { plnInfo = await (await fetch("/api/pln", { cache: "no-store" })).json(); } catch (e) { return; }
   if (fontePlano === "sim") { desenhar._chave = null; desenharPlanoGps(); if (estado) desenharRotaGps(estado); }
 }
-setInterval(() => { if (fontePlano === "sim") carregarPln(); }, 20000);
+setInterval(() => { if (fontePlano === "sim" && estado && estado.sessao === "conectado") carregarPln(); }, 20000);
 function indicePln(g) {          /* qual fixo do .PLN é o próximo do GPS */
   const f = plnInfo && plnInfo.plano ? plnInfo.plano.fixos : [];
   if (!f.length || !g || !g.prox_id) return null;
@@ -1732,7 +1732,8 @@ async function atualizar() {
     falhas = 0; $("desconectado").classList.remove("ativo"); $("tpPonto").classList.add("on");
     desenhar(s);
   } catch (e) { $("tpPonto").classList.remove("on"); if (++falhas >= 4) $("desconectado").classList.add("ativo"); }
-  setTimeout(atualizar, 500);
+  /* desconectado, não há o que atualizar: só confere a cada 3 s se conectou */
+  setTimeout(atualizar, estado && estado.sessao && estado.sessao !== "conectado" ? 3000 : 500);
 }
 
 carregarPlano(false);

@@ -11,6 +11,7 @@ Só usa a biblioteca padrão do Python.
 """
 
 import csv
+import sys
 import io
 import json
 import math
@@ -61,17 +62,46 @@ TIPOS_FREQ = {"TWR": "Torre", "GND": "Solo", "APP": "Aproximação", "DEP": "Sa�
               "ACC": "Controle", "CNTR": "Controle", "FSS": "Informação", "A/G": "Ar-solo"}
 
 
+_CAMPOS_AP = ("ident", "icao", "iata", "nome", "tipo", "cidade", "pais", "lat", "lon", "elev_ft")
+_CAMPOS_NAV = ("ident", "nome", "tipo", "lat", "lon", "freq", "unidade", "dme_canal", "aeroporto")
+
+
+class _Aeroportos:
+    """Código (ICAO, ident, GPS ou IATA) -> aeroporto. Guarda tuplas (leve) e entrega
+    dicionários só para quem consulta, como um dict comum (get, [], in, len)."""
+
+    def __init__(self, dados=None, indice=None):
+        self.dados = dados or []          # lista de tuplas (_CAMPOS_AP)
+        self.indice = indice or {}        # código -> posição em dados
+
+    def _dict(self, i):
+        return dict(zip(_CAMPOS_AP, self.dados[i]))
+
+    def get(self, codigo, padrao=None):
+        i = self.indice.get(codigo)
+        return padrao if i is None else self._dict(i)
+
+    def __getitem__(self, codigo):
+        return self._dict(self.indice[codigo])
+
+    def __contains__(self, codigo):
+        return codigo in self.indice
+
+    def __len__(self):
+        return len(self.dados)
+
+
 class BaseAeroportos:
     def __init__(self, pasta=None, dias_validade=60):
         self.pasta = pasta or os.path.join(PASTA, "dados_aeroportos")
         self.dias_validade = dias_validade
         self.estado = "não carregada"
         self.erro = None
-        self.aeroportos = {}       # código -> dados
-        self.lista = []            # para busca do mais próximo
-        self.pistas = {}           # ident -> [pistas]
-        self.frequencias = {}      # ident -> [frequências]
-        self.navaids = []          # VOR, NDB, DME…
+        self.aeroportos = _Aeroportos()   # código -> dados (compacto)
+        self._lats = []                   # latitudes em ordem (busca do mais próximo)
+        self._ordem = []                  # posição em aeroportos.dados, na mesma ordem
+        self.navaids = []                 # tuplas (_CAMPOS_NAV), em ordem de latitude
+        self._cache = {}                  # pistas/frequências dos últimos aeroportos consultados
         self._trava = threading.Lock()
 
     # ---- carga ----
@@ -107,41 +137,30 @@ class BaseAeroportos:
         try:
             self._garantir_arquivos()
             self.estado = "lendo…"
-            aeroportos, lista, pistas, freqs, iatas = {}, [], {}, {}, {}
+            intern = sys.intern
+            dados, indice, iatas = [], {}, {}
             with open(os.path.join(self.pasta, "airports.csv"), encoding="utf-8") as f:
                 for r in csv.DictReader(f):
-                    if r.get("type") == "closed":
+                    tipo = r.get("type")
+                    if tipo not in TIPOS_UTEIS:            # sem fechados, heliportos e balões
                         continue
                     lat, lon = _num(r.get("latitude_deg")), _num(r.get("longitude_deg"))
                     if lat is None or lon is None:
                         continue
-                    a = {"ident": r.get("ident"), "icao": r.get("icao_code") or r.get("gps_code") or r.get("ident"),
-                         "iata": r.get("iata_code") or None, "nome": r.get("name"),
-                         "tipo": r.get("type"), "cidade": r.get("municipality") or None,
-                         "pais": r.get("iso_country"), "lat": lat, "lon": lon,
-                         "elev_ft": _num(r.get("elevation_ft"))}
-                    for codigo in {r.get("ident"), r.get("icao_code"), r.get("gps_code")}:
+                    ident = r.get("ident")
+                    dados.append((ident, r.get("icao_code") or r.get("gps_code") or ident,
+                                  r.get("iata_code") or None, r.get("name"), intern(tipo),
+                                  r.get("municipality") or None, intern(r.get("iso_country") or ""),
+                                  round(lat, 5), round(lon, 5), _num(r.get("elevation_ft"))))
+                    pos = len(dados) - 1
+                    for codigo in {ident, r.get("icao_code"), r.get("gps_code")}:
                         if codigo:
-                            aeroportos.setdefault(codigo.upper(), a)
-                    if r.get("iata_code") and r.get("type") in TIPOS_UTEIS:
-                        iatas.setdefault(r["iata_code"].upper(), a)
-                    if r.get("type") in TIPOS_UTEIS:
-                        lista.append(a)
-            with open(os.path.join(self.pasta, "runways.csv"), encoding="utf-8") as f:
-                for r in csv.DictReader(f):
-                    if r.get("closed") == "1":
-                        continue
-                    pistas.setdefault((r.get("airport_ident") or "").upper(), []).append({
-                        "le": r.get("le_ident"), "he": r.get("he_ident"),
-                        "comprimento_ft": _num(r.get("length_ft")), "largura_ft": _num(r.get("width_ft")),
-                        "superficie": r.get("surface") or "", "iluminada": r.get("lighted") == "1",
-                        "le_rumo": _num(r.get("le_heading_degT")), "he_rumo": _num(r.get("he_heading_degT")),
-                        "le_elev": _num(r.get("le_elevation_ft")), "he_elev": _num(r.get("he_elevation_ft"))})
-            with open(os.path.join(self.pasta, "airport-frequencies.csv"), encoding="utf-8") as f:
-                for r in csv.DictReader(f):
-                    freqs.setdefault((r.get("airport_ident") or "").upper(), []).append({
-                        "tipo": r.get("type") or "", "descricao": r.get("description") or "",
-                        "mhz": _num(r.get("frequency_mhz"))})
+                            indice.setdefault(codigo.upper(), pos)
+                    if r.get("iata_code"):
+                        iatas.setdefault(r["iata_code"].upper(), pos)
+            for codigo, pos in iatas.items():              # GRU, SDU… (sem sobrepor ICAO)
+                indice.setdefault(codigo, pos)
+            ordem = sorted(range(len(dados)), key=lambda k: dados[k][7])
             navaids = []
             caminho_nav = os.path.join(self.pasta, "navaids.csv")
             if os.path.exists(caminho_nav):
@@ -159,22 +178,62 @@ class BaseAeroportos:
                             freq, unidade = khz, "MHz"                      # já veio em MHz
                         else:
                             freq, unidade = khz, "kHz"                      # NDB
-                        navaids.append({"ident": r.get("ident"), "nome": (r.get("name") or "").title(),
-                                        "tipo": tipo, "lat": lat, "lon": lon,
-                                        "freq": freq, "unidade": unidade,
-                                        "dme_canal": r.get("dme_channel") or None,
-                                        "aeroporto": r.get("associated_airport") or None})
-            navaids.sort(key=lambda n: n["lat"])
-            for codigo, a in iatas.items():           # GRU, SDU… (sem sobrepor ICAO)
-                aeroportos.setdefault(codigo, a)
+                        navaids.append((r.get("ident"), (r.get("name") or "").title(), intern(tipo),
+                                        round(lat, 5), round(lon, 5), freq, intern(unidade),
+                                        r.get("dme_channel") or None, r.get("associated_airport") or None))
+            navaids.sort(key=lambda n: n[3])
             with self._trava:
-                self.aeroportos, self.lista, self.pistas, self.frequencias = aeroportos, lista, pistas, freqs
+                self.aeroportos = _Aeroportos(dados, indice)
+                self._ordem = ordem
+                self._lats = [dados[k][7] for k in ordem]
                 self.navaids = navaids
+                self._lats_nav = [n[3] for n in navaids]
+                self._cache = {}
             self.estado = "pronta"
             self.erro = None
         except Exception as ex:
             self.estado = "erro"
             self.erro = str(ex)
+
+    def _linhas_de(self, arquivo, ident):
+        """Linhas do CSV de um aeroporto (pistas ou frequências), lidas só quando pedidas."""
+        chave = (arquivo, ident)
+        if chave in self._cache:
+            return self._cache[chave]
+        alvo1, alvo2 = f',"{ident}",', f",{ident},"
+        saida = []
+        try:
+            with open(os.path.join(self.pasta, arquivo), encoding="utf-8") as f:
+                cab = next(csv.reader([f.readline()]))
+                for linha in f:
+                    if alvo1 in linha or alvo2 in linha:      # filtro rápido antes do csv
+                        r = dict(zip(cab, next(csv.reader([linha]))))
+                        if (r.get("airport_ident") or "").upper() == ident:
+                            saida.append(r)
+        except OSError:
+            pass
+        if len(self._cache) > 40:
+            self._cache.pop(next(iter(self._cache)))
+        self._cache[chave] = saida
+        return saida
+
+    def _pistas(self, ident):
+        pistas = []
+        for r in self._linhas_de("runways.csv", ident):
+            if r.get("closed") == "1":
+                continue
+            pistas.append({
+                "le": r.get("le_ident"), "he": r.get("he_ident"),
+                "comprimento_ft": _num(r.get("length_ft")), "largura_ft": _num(r.get("width_ft")),
+                "superficie": r.get("surface") or "", "iluminada": r.get("lighted") == "1",
+                "le_rumo": _num(r.get("le_heading_degT")), "he_rumo": _num(r.get("he_heading_degT")),
+                "le_elev": _num(r.get("le_elevation_ft")), "he_elev": _num(r.get("he_elevation_ft"))})
+        return pistas
+
+    def _frequencias(self, ident):
+        return [{"tipo": r.get("type") or "", "descricao": r.get("description") or "",
+                 "mhz": _num(r.get("frequency_mhz"))}
+                for r in self._linhas_de("airport-frequencies.csv", ident)]
 
     @property
     def pronta(self):
@@ -184,18 +243,22 @@ class BaseAeroportos:
     def mais_proximo(self, lat, lon, max_nm=30):
         if not self.pronta or lat is None or lon is None:
             return None, None
+        import bisect
         melhor, melhor_d = None, None
         janela = max_nm / 60.0 + 0.1
-        for a in self.lista:
-            if abs(a["lat"] - lat) > janela:
-                continue
-            d = distancia_nm(lat, lon, a["lat"], a["lon"])
-            peso = d + (0 if a["tipo"] in ("large_airport", "medium_airport") else 0.3)
+        dados = self.aeroportos.dados
+        i0 = bisect.bisect_left(self._lats, lat - janela)
+        i1 = bisect.bisect_right(self._lats, lat + janela)
+        for k in self._ordem[i0:i1]:
+            t = dados[k]
+            d = distancia_nm(lat, lon, t[7], t[8])
+            peso = d + (0 if t[4] in ("large_airport", "medium_airport") else 0.3)
             if d <= max_nm and (melhor_d is None or peso < melhor_d):
-                melhor, melhor_d = a, peso
-        if not melhor:
+                melhor, melhor_d = k, peso
+        if melhor is None:
             return None, None
-        return melhor, distancia_nm(lat, lon, melhor["lat"], melhor["lon"])
+        a = self.aeroportos._dict(melhor)
+        return a, distancia_nm(lat, lon, a["lat"], a["lon"])
 
     def navaids_na_area(self, sul, oeste, norte, leste, limite=400):
         """VOR/NDB dentro do retângulo (graus). Lista ordenada por latitude: busca binária."""
@@ -204,14 +267,14 @@ class BaseAeroportos:
         import bisect
         lats = getattr(self, "_lats_nav", None)
         if lats is None or len(lats) != len(self.navaids):
-            lats = self._lats_nav = [n["lat"] for n in self.navaids]
+            lats = self._lats_nav = [n[3] for n in self.navaids]
         i0, i1 = bisect.bisect_left(lats, sul), bisect.bisect_right(lats, norte)
         cruza = oeste > leste                       # área atravessando 180°
         saida = []
         for n in self.navaids[i0:i1]:
-            dentro = (n["lon"] >= oeste or n["lon"] <= leste) if cruza else (oeste <= n["lon"] <= leste)
+            dentro = (n[4] >= oeste or n[4] <= leste) if cruza else (oeste <= n[4] <= leste)
             if dentro:
-                saida.append(n)
+                saida.append(dict(zip(_CAMPOS_NAV, n)))
                 if len(saida) >= limite:
                     break
         return saida
@@ -224,7 +287,7 @@ class BaseAeroportos:
         if not a:
             return None
         cabeceiras = []
-        for p in self.pistas.get(a["ident"].upper(), []):
+        for p in self._pistas(a["ident"].upper()):
             sup = p["superficie"].upper().split("-")[0].split("/")[0].strip()
             for lado, oposto in (("le", "he"), ("he", "le")):
                 ident = p[lado]
@@ -246,7 +309,7 @@ class BaseAeroportos:
         if com_vento and vento_kt and vento_kt >= 3:
             melhor = max(com_vento, key=lambda c: (c["cabeca_kt"], c["comprimento_ft"] or 0))["ident"]
         frequencias = [{"tipo": TIPOS_FREQ.get(f["tipo"].upper(), f["tipo"]), "descricao": f["descricao"],
-                        "mhz": f["mhz"]} for f in self.frequencias.get(a["ident"].upper(), [])]
+                        "mhz": f["mhz"]} for f in self._frequencias(a["ident"].upper())]
         frequencias.sort(key=lambda f: ["ATIS", "Autorização", "Solo", "Torre", "Aproximação",
                                         "Saída"].index(f["tipo"]) if f["tipo"] in
                          ["ATIS", "Autorização", "Solo", "Torre", "Aproximação", "Saída"] else 9)
