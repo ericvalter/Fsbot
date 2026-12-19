@@ -11,8 +11,8 @@ Script em Python que se conecta ao MSFS (2020/2024) pelo SimConnect e:
 - **Reduz a taxa perto de cada waypoint** para a curva acontecer na hora certa.
 - **A 30 NM do destino** desce para 1x, traz o simulador para a frente e aperta ESC.
 - **ESC do jogador** desce para 1x e para a aceleração.
-- **Janela de ajustes** (Tkinter) para mudar os limites durante o voo, com os valores
-  medidos ao vivo, botões *Salvar*, *Restaurar padrão*, *Testar ESC* e *Despausar*.
+- **Interface única** (PC e tablet): telas Voo (preparar e conectar), Painel (igual ao
+  terminal) e Ajustes (limites, *Salvar*, *Restaurar padrão*, *Testar ESC*).
 
 - **Flight Bag no tablet** (navegador, mesma rede Wi-Fi), no estilo do tablet do MSFS:
   tela inicial com apps, barra de status e barra fixa com **Play/Pause** e a
@@ -103,8 +103,9 @@ Taxa máxima por avião: Cessna 172 = 16x, A400M = 8x, demais = 8x
 3. Ctrl+C no terminal (ou fechar a janela própria) encerra o programa, desconectando
    antes.
 
-`INTERFACE = "janela"` volta à janela antiga do Windows (conecta ao abrir);
-`CONECTAR_AO_ABRIR = True` conecta sozinho ao abrir também na interface nova.
+Há **uma interface só**, a mesma no PC e no tablet (tela **Painel** = o mesmo painel do
+terminal). `CONECTAR_AO_ABRIR = True` conecta sozinho ao abrir;
+`PAINEL_NO_TERMINAL = False` deixa o terminal quieto.
 
 ## Requisitos
 

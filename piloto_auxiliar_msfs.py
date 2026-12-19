@@ -45,12 +45,6 @@ import dados_decea as decea
 from SimConnect import SimConnect, AircraftRequests, AircraftEvents
 
 try:
-    import tkinter as tk
-    from tkinter import ttk
-except ImportError:
-    tk = None
-
-try:
     import msvcrt  # teclas no terminal (Windows)
 except ImportError:
     msvcrt = None
@@ -1021,16 +1015,8 @@ def desenhar(e, d, leituras):
     texto_painel = "\n".join(L)
     ULTIMO["painel"] = texto_painel        # a janela mostra o mesmo painel
     ULTIMO["pausado"] = e.get("pausado", False)
-    mostrar = (PAINEL_NO_TERMINAL if PAINEL_NO_TERMINAL != "auto"
-               else not JANELA_ABERTA["sim"])
-    if mostrar:
+    if PAINEL_NO_TERMINAL:
         print("\033[H\033[J" + texto_painel, flush=True)
-    elif not JANELA_ABERTA.get("avisado"):
-        JANELA_ABERTA["avisado"] = True
-        print("Piloto auxiliar rodando. O painel está na janela de ajustes"
-              + (f" e no tablet ({ULTIMO['endereco_web']})" if ULTIMO.get("endereco_web") else "")
-              + ".\nTeclas aqui no terminal: P = pausar/retomar, M = taxa manual/automática, D = despausar, "
-                "H = HDG automático, Ctrl+C = sair.", flush=True)
 
 
 # ---------------- ESC direto na janela do simulador ----------------
@@ -1093,13 +1079,11 @@ def apertar_esc_no_simulador():
     return False, "janela do simulador não encontrada e biblioteca keyboard ausente"
 
 
-# ---------------- Janela de ajustes (Tkinter) ----------------
-INTERFACE = "web"               # "web" = abre a interface no navegador (ou janela própria com pywebview)
-                                # "janela" = a janela antiga do Windows (Tkinter); "terminal" = só o terminal
-CONECTAR_AO_ABRIR = False       # True = conecta ao simulador assim que o programa abre (jeito antigo)
-USAR_JANELA = True              # (só para INTERFACE = "janela") False = só o painel no terminal
-PAINEL_NO_TERMINAL = "auto"     # "auto" = só quando a janela não está aberta; True/False força
-JANELA_ABERTA = {"sim": False}
+# ---------------- Interface ----------------
+INTERFACE = "web"               # "web" = abre a interface (janela própria com pywebview, ou navegador)
+                                # "terminal" = não abre nada; use o endereço no navegador/tablet
+CONECTAR_AO_ABRIR = False       # True = conecta ao simulador assim que o programa abre
+PAINEL_NO_TERMINAL = True       # o terminal também mostra o painel (a tela Painel mostra o mesmo)
 ARQUIVO_AJUSTES = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                "ajustes_piloto.json")
 PARAR = threading.Event()       # avisa o programa inteiro para encerrar
@@ -1296,331 +1280,6 @@ def numero_txt(v):
     return str(v)
 
 
-def abrir_janela(trabalho):
-    raiz = tk.Tk()
-    raiz.title("Piloto auxiliar - ajustes ao vivo")
-    try:
-        raiz.attributes("-topmost", True)   # fica por cima do simulador
-    except Exception:
-        pass
-    # ---- coluna da esquerda: botão Play/Pause + painel (igual ao terminal) ----
-    esquerda = ttk.Frame(raiz, padding=(10, 10, 0, 10))
-    esquerda.grid(row=0, column=0, sticky="nsew")
-    raiz.columnconfigure(0, weight=1)
-    raiz.rowconfigure(0, weight=1)
-    esquerda.rowconfigure(1, weight=1)
-    esquerda.columnconfigure(0, weight=1)
-
-    def apertar_play():
-        PEDIDOS["alternar_pausa"] = True
-        botao_play.configure(text="...")
-
-    barra = ttk.Frame(esquerda)
-    barra.grid(row=0, column=0, sticky="ew", pady=(0, 8))
-    barra.columnconfigure(0, weight=1)
-    barra.columnconfigure(1, weight=1)
-    botao_play = tk.Button(barra, text="...", font=("Segoe UI", 22, "bold"),
-                           fg="white", bg="#2e9e44", activeforeground="white",
-                           relief="raised", bd=4, cursor="hand2", command=apertar_play)
-    botao_play.grid(row=0, column=0, sticky="nsew", padx=(0, 8), ipady=6)
-
-    # distância até o destino, bem visível; vermelho a DISTANCIA_MENU_NM ou menos
-    dist_var = tk.StringVar(value="Destino: ---")
-    dist_rotulo = tk.Label(barra, textvariable=dist_var, font=("Segoe UI", 22, "bold"),
-                           fg="white", bg="#37474f", relief="ridge", bd=4, padx=12)
-    dist_rotulo.grid(row=0, column=1, sticky="nsew", ipady=6)
-
-    # liga/desliga a coleta de informações para o tablet
-    def apertar_tablet():
-        if USAR_WEB:
-            desligar_coleta()
-        else:
-            ligar_coleta()
-        pintar_tablet()
-        try:
-            salvar_ajustes()          # lembra a escolha na próxima vez
-        except Exception:
-            pass
-
-    botao_tablet = tk.Button(barra, text="...", font=("Segoe UI", 12, "bold"), fg="white",
-                             activeforeground="white", relief="raised", bd=4, cursor="hand2",
-                             width=11, command=apertar_tablet)
-    botao_tablet.grid(row=0, column=2, sticky="nsew", padx=(8, 0), ipady=6)
-
-    # taxa automática (o script acelera/desacelera) ou manual (não mexe na taxa)
-    def apertar_manual():
-        PEDIDOS["alternar_manual"] = True
-
-    botao_manual = tk.Button(barra, text="...", font=("Segoe UI", 12, "bold"), fg="white",
-                             activeforeground="white", relief="raised", bd=4, cursor="hand2",
-                             width=11, command=apertar_manual)
-    botao_manual.grid(row=0, column=3, sticky="nsew", padx=(8, 0), ipady=6)
-    manual_visto = {"v": None}
-
-    def pintar_manual():
-        if manual_visto["v"] == TAXA_MANUAL["sim"]:
-            return
-        manual_visto["v"] = TAXA_MANUAL["sim"]
-        if TAXA_MANUAL["sim"]:
-            botao_manual.config(text="TAXA\nMANUAL", bg="#546e7a", activebackground="#546e7a")
-        else:
-            botao_manual.config(text="TAXA\nAUTOMÁTICA", bg="#2e7d32", activebackground="#2e7d32")
-    pintar_manual()
-
-    # faixa vermelha de alarme do piloto automático (clique = ciente)
-    alarme_ap = tk.Label(barra, text="⚠  PILOTO AUTOMÁTICO DESLIGOU  —  clique aqui quando estiver ciente",
-                         font=("Segoe UI", 13, "bold"), fg="white", bg="#c62828", cursor="hand2", pady=8)
-    alarme_ap.bind("<Button-1>", lambda ev: PEDIDOS.__setitem__("ap_ciente", True))
-    alarme_visto = {"v": ""}
-
-    def piscar_alarme():                     # pisca a faixa enquanto houver alarme
-        if alarme_visto["v"]:
-            alarme_ap.config(bg="#7f1212" if alarme_ap.cget("bg") == "#c62828" else "#c62828")
-        raiz.after(500, piscar_alarme)
-    raiz.after(500, piscar_alarme)
-
-    def pintar_alarme_ap():
-        textos = []
-        if ALARME_STALL["ativo"]:
-            textos.append("STALL!")
-        if ALARME_AP["ativo"]:
-            textos.append("PILOTO AUTOMÁTICO DESLIGOU")
-        if ALARME_ROTA["ativo"] and isinstance(ALARME_ROTA["xtk"], (int, float)):
-            textos.append(f"{abs(ALARME_ROTA['xtk']):.1f} NM À {ALARME_ROTA['lado'].upper()} DA ROTA")
-        chave = " · ".join(textos)
-        if chave == alarme_visto["v"]:
-            return
-        novo = chave and not alarme_visto["v"]
-        alarme_visto["v"] = chave
-        if chave:
-            alarme_ap.config(text=f"⚠  {chave}  —  clique aqui quando estiver ciente")
-        if chave:
-            alarme_ap.grid(row=1, column=0, columnspan=4, sticky="ew", pady=(8, 0))
-            if novo:
-                raiz.bell()
-        else:
-            alarme_ap.grid_remove()
-
-    def pintar_tablet():
-        if USAR_WEB:
-            botao_tablet.config(text="TABLET\nLIGADO", bg="#1f7a8c", activebackground="#1f7a8c")
-        else:
-            botao_tablet.config(text="TABLET\nDESLIGADO", bg="#616161", activebackground="#616161")
-    pintar_tablet()
-
-    painel = tk.Text(esquerda, width=110, height=46, font=("Consolas", 9),
-                     bg="#1e1e1e", fg="#d4d4d4", wrap="none", bd=0,
-                     padx=8, pady=6, state="disabled")
-    painel.grid(row=1, column=0, sticky="nsew")
-    for cor_tag, cor_hex in (("92", "#4ec96b"), ("93", "#e5c07b"),
-                             ("91", "#ef5350"), ("90", "#8a8a8a")):
-        painel.tag_configure(cor_tag, foreground=cor_hex)
-    painel.tag_configure("1", font=("Consolas", 9, "bold"))
-    painel_visto = {"txt": None, "pausado": None}
-
-    def mostrar_painel(txt):
-        """Escreve o painel na caixa, convertendo as cores do terminal (ANSI)."""
-        painel.configure(state="normal")
-        painel.delete("1.0", "end")
-        ativas = []
-        for parte in re.split(r"(\x1b\[[0-9;]*m)", txt):
-            m = re.fullmatch(r"\x1b\[([0-9;]*)m", parte)
-            if m:
-                codigo = m.group(1) or "0"
-                if codigo == "0":
-                    ativas = []
-                else:
-                    ativas = [t for t in ativas if t == "1" or codigo == "1"] + [codigo]
-                continue
-            if parte:
-                painel.insert("end", parte, tuple(ativas))
-        painel.configure(state="disabled")
-
-    # ---- coluna da direita: ajustes ----
-    quadro = ttk.Frame(raiz, padding=10)
-    quadro.grid(row=0, column=1, sticky="nw")
-
-    campos, medidas, por_codigo = {}, {}, {"ativo": False}
-    status = tk.StringVar(value="Mudanças valem na hora. Salvar = usar também na próxima vez.")
-    linha = 0
-    grupo_atual = None
-
-    def cabecalho(grupo):
-        nonlocal linha
-        ttk.Label(quadro, text=grupo, font=("Segoe UI", 10, "bold")).grid(
-            row=linha, column=0, columnspan=3, sticky="w", pady=(8, 2))
-        linha += 1
-
-    def aplicar(item, var):
-        if por_codigo["ativo"]:
-            return
-        valor = converter(var.get(), item)
-        if valor is None:
-            status.set(f"Valor inválido em '{item[2]}' (aceito: {item[4]} a {item[5]}).")
-            return
-        definir(item[1], valor)
-        status.set(f"{item[2]} = {numero_txt(valor)}")
-
-    for item in AJUSTAVEIS:
-        grupo, nome, rotulo, passo, minimo, maximo, medida = item
-        if grupo != grupo_atual:
-            cabecalho(grupo)
-            grupo_atual = grupo
-        ttk.Label(quadro, text=rotulo).grid(row=linha, column=0, sticky="w", padx=(10, 6))
-        var = tk.StringVar(value=numero_txt(obter(nome)))
-        if isinstance(passo, tuple):
-            caixa = ttk.Spinbox(quadro, values=passo, textvariable=var, width=8, wrap=False)
-        else:
-            caixa = ttk.Spinbox(quadro, from_=minimo, to=maximo, increment=passo,
-                                textvariable=var, width=8)
-        caixa.grid(row=linha, column=1, sticky="w")
-        var.trace_add("write", lambda *_a, it=item, v=var: aplicar(it, v))
-        rot_medida = ttk.Label(quadro, text="", width=24)
-        rot_medida.grid(row=linha, column=2, sticky="w", padx=(8, 0))
-        campos[nome] = var
-        medidas[nome] = (rot_medida, medida)
-        linha += 1
-
-    booleanos = {}
-    for grupo, nome, rotulo in BOOLEANOS:
-        var = tk.BooleanVar(value=bool(obter(nome)))
-
-        def alternar(n=nome, v=var, r=rotulo):
-            definir(n, bool(v.get()))
-            status.set(f"{r}: {'ligado' if v.get() else 'desligado'}")
-        ttk.Checkbutton(quadro, text=f"{rotulo}  ({grupo})", variable=var,
-                        command=alternar).grid(row=linha, column=0, columnspan=3,
-                                               sticky="w", padx=(10, 0))
-        booleanos[nome] = var
-        linha += 1
-
-    def preencher_campos():
-        por_codigo["ativo"] = True
-        for nome, var in campos.items():
-            var.set(numero_txt(obter(nome)))
-        for nome, var in booleanos.items():
-            var.set(bool(obter(nome)))
-        por_codigo["ativo"] = False
-
-    def salvar():
-        try:
-            salvar_ajustes()
-            status.set(f"Salvo em {ARQUIVO_AJUSTES}")
-        except Exception as ex:
-            status.set(f"Erro ao salvar: {ex}")
-
-    def restaurar():
-        taxa_alta = TAXA_ALTA
-        for nome, valor in PADROES.items():
-            if nome not in NAO_SALVAR:
-                definir(nome, valor)
-        definir("TAXA_ALTA", taxa_alta)
-        preencher_campos()
-        status.set("Valores padrão restaurados (clique em Salvar para manter).")
-
-    botoes = ttk.Frame(quadro)
-    botoes.grid(row=linha, column=0, columnspan=3, sticky="w", pady=(10, 4))
-    ttk.Button(botoes, text="Salvar", command=salvar).grid(row=0, column=0, padx=(0, 6))
-    ttk.Button(botoes, text="Restaurar padrão", command=restaurar).grid(row=0, column=1)
-
-    def testar_esc():
-        status.set("Testando: trazendo o simulador para a frente em 1 s...")
-
-        def agora_vai():
-            try:
-                ok, msg = apertar_esc_no_simulador()
-            except Exception as ex:
-                ok, msg = False, str(ex)
-            status.set(("OK: " if ok else "FALHOU: ") + msg)
-        raiz.after(1000, agora_vai)
-    ttk.Button(botoes, text="Testar ESC", command=testar_esc).grid(row=0, column=2, padx=(6, 0))
-
-    def despausar():
-        PEDIDOS["despausar"] = True
-        status.set("Pedido enviado: despausar o simulador.")
-    ttk.Button(botoes, text="Despausar simulador", command=despausar).grid(
-        row=0, column=3, padx=(6, 0))
-
-    def hdg_auto():
-        PEDIDOS["hdg_auto"] = True
-        status.set("Pedido enviado: HDG volta ao automático.")
-    ttk.Button(botoes, text="HDG automático", command=hdg_auto).grid(
-        row=0, column=4, padx=(6, 0))
-    linha += 1
-    ttk.Label(quadro, textvariable=status, wraplength=480, foreground="#555").grid(
-        row=linha, column=0, columnspan=3, sticky="w")
-
-    taxa_vista = {"v": None}
-
-    def atualizar():
-        d = ULTIMO["d"]
-        # a taxa máxima muda sozinha ao detectar o avião: reflete no campo
-        if taxa_vista["v"] != TAXA_ALTA:
-            taxa_vista["v"] = TAXA_ALTA
-            por_codigo["ativo"] = True
-            campos["TAXA_ALTA"].set(numero_txt(TAXA_ALTA))
-            por_codigo["ativo"] = False
-        for nome, (rotulo_w, chave) in medidas.items():
-            if not chave:
-                continue
-            valor = None
-            if d is not None:
-                valor = tempo_ate_wp(d) if chave == "t_wp" else d.get(chave)
-            if valor is None:
-                rotulo_w.configure(text="agora: ---", foreground="gray")
-                continue
-            texto_v = f"agora: {valor:.0f}" if abs(valor) >= 100 else f"agora: {valor:.2f}"
-            cor = "gray"
-            limite = obter(nome)
-            if chave.startswith("var_"):
-                cor = "green" if valor < limite else "#c08000"
-            elif chave.startswith("pico_"):
-                cor = "red" if valor > limite else "green"
-            rotulo_w.configure(text=texto_v, foreground=cor)
-        # distância até o destino
-        if d is not None and d.get("dist_destino") is not None:
-            dist = d["dist_destino"]
-            nome = d.get("destino_id") or "destino"
-            dist_var.set(f"{nome}: {dist:.1f} NM")
-            if dist <= DISTANCIA_MENU_NM:
-                dist_rotulo.configure(bg="#c62828")          # vermelho
-            elif dist <= DISTANCIA_MENU_NM * 1.5:
-                dist_rotulo.configure(bg="#b26a00")          # laranja: chegando perto
-            else:
-                dist_rotulo.configure(bg="#37474f")
-        elif d is not None:
-            dist_var.set("Destino: sem dados")
-            dist_rotulo.configure(bg="#37474f")
-
-        # painel e botão Play/Pause
-        txt = ULTIMO.get("painel")
-        if txt and txt != painel_visto["txt"]:
-            painel_visto["txt"] = txt
-            mostrar_painel(txt)
-        pausado = ULTIMO.get("pausado")
-        if pausado is not None and pausado != painel_visto["pausado"]:
-            painel_visto["pausado"] = pausado
-        pintar_manual()
-        pintar_alarme_ap()
-        if TAXA_MANUAL["sim"]:
-            botao_play.configure(text="✋   TAXA MANUAL", bg="#546e7a", activebackground="#455a64")
-        elif pausado:
-            botao_play.configure(text="▶   ACELERAR", bg="#2e9e44", activebackground="#25803a")
-        elif pausado is not None:
-            botao_play.configure(text="⏸   PAUSAR ACELERAÇÃO", bg="#d98c00",
-                                 activebackground="#b37300")
-        if PARAR.is_set() and not trabalho.is_alive():
-            raiz.destroy()
-            return
-        raiz.after(300, atualizar)
-
-    def fechar():
-        PARAR.set()
-        raiz.destroy()
-
-    raiz.protocol("WM_DELETE_WINDOW", fechar)
-    raiz.after(300, atualizar)
-    raiz.mainloop()
 
 
 # ---------------- Tablet (página web na rede local) ----------------
@@ -2314,6 +1973,9 @@ def iniciar_servidor_web():
                         self.responder(404, f"Não consegui abrir a carta: {ex}", "text/plain; charset=utf-8")
                 elif url.path == "/api/pln":
                     self.responder(200, obter_pln())
+                elif url.path == "/api/painel":
+                    self.responder(200, {"painel": ULTIMO.get("painel") if SESSAO["estado"] == "conectado" else None,
+                                         "eventos": list(eventos)})
                 elif url.path == "/api/voo":
                     self.responder(200, resumo_voo())
                 elif url.path == "/api/plns":
@@ -2352,6 +2014,24 @@ def iniciar_servidor_web():
             elif self.path == "/api/plano_escolha":
                 ok, msg = aplicar_escolha_plano(corpo.get("tipo"), corpo.get("arquivo"), corpo.get("destino"))
                 self.responder(200, {"ok": ok, "mensagem": msg, "voo": resumo_voo()})
+            elif self.path == "/api/ajustes" and corpo.get("restaurar"):
+                for nome, valor in PADROES.items():
+                    definir(nome, valor)
+                try:
+                    salvar_ajustes()
+                except Exception:
+                    pass
+                registrar("Ajustes voltaram ao padrão.", AMARELO)
+                self.responder(200, {"ok": True, "mensagem": "Ajustes voltaram ao padrão"})
+            elif self.path == "/api/testar_esc":
+                def testar():
+                    try:
+                        ok, msg = apertar_esc_no_simulador()
+                    except Exception as ex:
+                        ok, msg = False, str(ex)
+                    registrar(f"Teste do ESC: {msg}", VERDE if ok else AMARELO)
+                threading.Thread(target=testar, daemon=True).start()
+                self.responder(200, {"ok": True, "mensagem": "Testando o ESC no simulador…"})
             elif self.path == "/api/ajustes":
                 aplicados, erros = ajustes_do_web(corpo.get("valores"))
                 rotulos = {a[1]: f"{a[2]} ({a[4]:g} a {a[5]:g})" for a in AJUSTAVEIS}
@@ -2485,7 +2165,7 @@ def desligar_coleta():
     """Desliga o tablet: para o servidor e as leituras extras (sobra só o acelerador)."""
     global USAR_WEB
     USAR_WEB = False
-    if INTERFACE == "web":       # a interface do PC usa o mesmo servidor: ele continua ligado
+    if True:                     # a interface do PC usa o mesmo servidor: ele continua ligado
         registrar("Coleta de informações do tablet parada (leituras extras desligadas).", AMARELO)
         return
     servidor, SERVIDOR_WEB["obj"] = SERVIDOR_WEB["obj"], None
@@ -3040,7 +2720,7 @@ def main():
             sm.exit()
         except Exception:
             pass
-        ULTIMO["d"], ULTIMO["e"] = None, None
+        ULTIMO["d"], ULTIMO["e"], ULTIMO["painel"] = None, None, None
         registrar("Desconectado do simulador.", AMARELO)
 
 
@@ -3268,50 +2948,28 @@ if __name__ == "__main__":
     n = carregar_ajustes()
     if n:
         print(f"{n} ajuste(s) carregado(s) de {ARQUIVO_AJUSTES}")
-    if INTERFACE == "janela" and USAR_JANELA and tk is not None:
-        # jeito antigo: janela do Windows e conexão logo ao abrir
-        CONECTAR.set()
-        JANELA_ABERTA["sim"] = True
-        trabalho = threading.Thread(target=rodar_em_segundo_plano, daemon=True)
-        trabalho.start()
-        try:
-            abrir_janela(trabalho)
-        except KeyboardInterrupt:
-            pass
-        except Exception as ex:
-            JANELA_ABERTA["sim"] = False      # janela falhou: painel volta ao terminal
-            print(f"Não consegui abrir a janela ({ex}). Usando o terminal.")
-            try:
-                while trabalho.is_alive():
-                    trabalho.join(0.5)
-            except KeyboardInterrupt:
-                pass
-        PARAR.set()
-        trabalho.join(timeout=3)
-        print("\nEncerrado.")
-    else:
-        # jeito novo: a interface abre primeiro; a conexão é pedida pelo botão "Conectar"
-        coleta = USAR_WEB
-        ligar_coleta()                         # o servidor é a própria interface
-        if not coleta:
-            desligar_coleta()
-        threading.Thread(target=restaurar_escolha_plano, daemon=True).start()
-        trabalho = threading.Thread(target=rodar_em_segundo_plano, daemon=True)
-        trabalho.start()
-        url = f"http://localhost:{PORTA_WEB}/"
-        print(f"\nInterface: {url}   (tablet: {ULTIMO.get('endereco_web') or '---'})")
-        print("Prepare o voo e clique em Conectar. Ctrl+C aqui encerra o programa.\n")
-        try:
-            janela = INTERFACE == "web" and abrir_interface(url)
-            while not janela and not PARAR.is_set():
-                time.sleep(0.5)
-        except KeyboardInterrupt:
-            pass
-        DESCONECTAR.set()                      # devolve 1x e desconecta, se estiver conectado
-        for _ in range(30):
-            if SESSAO["estado"] not in ("conectando", "conectado"):
-                break
-            time.sleep(0.2)
-        PARAR.set()
-        trabalho.join(timeout=3)
-        print("\nEncerrado.")
+    # jeito novo: a interface abre primeiro; a conexão é pedida pelo botão "Conectar"
+    coleta = USAR_WEB
+    ligar_coleta()                         # o servidor é a própria interface
+    if not coleta:
+        desligar_coleta()
+    threading.Thread(target=restaurar_escolha_plano, daemon=True).start()
+    trabalho = threading.Thread(target=rodar_em_segundo_plano, daemon=True)
+    trabalho.start()
+    url = f"http://localhost:{PORTA_WEB}/"
+    print(f"\nInterface: {url}   (tablet: {ULTIMO.get('endereco_web') or '---'})")
+    print("Prepare o voo e clique em Conectar. Ctrl+C aqui encerra o programa.\n")
+    try:
+        janela = INTERFACE == "web" and abrir_interface(url)
+        while not janela and not PARAR.is_set():
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        pass
+    DESCONECTAR.set()                      # devolve 1x e desconecta, se estiver conectado
+    for _ in range(30):
+        if SESSAO["estado"] not in ("conectando", "conectado"):
+            break
+        time.sleep(0.2)
+    PARAR.set()
+    trabalho.join(timeout=3)
+    print("\nEncerrado.")

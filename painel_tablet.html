@@ -189,8 +189,8 @@
   #alarmeAp small { display: block; font-size: 14px; font-weight: 600; opacity: .9; margin-top: 4px; }
   @keyframes piscaAp { 50% { background: #7f1212; } }
   .selo.sessao { cursor: pointer; background: #7f1d1d; color: #fff; }
-  .selo.sessao.conectado { background: #14532d; }
-  .selo.sessao.conectando { background: #78350f; }
+  .selo.sessao.st-conectado { background: #14532d; }
+  .selo.sessao.st-conectando { background: #78350f; }
   .passos { display: grid; grid-template-columns: 1.6fr 1fr 1fr; gap: 14px; align-items: start; }
   @media (max-width: 1100px) { .passos { grid-template-columns: 1fr 1fr; } .passos .passo:first-child { grid-column: 1/-1; } }
   @media (max-width: 760px) { .passos { grid-template-columns: 1fr; } }
@@ -213,7 +213,11 @@
   .chave input:checked + span { background: var(--ac, #2bb3a3); }
   .chave input:checked + span::after { left: 23px; }
   .sessao-grande { font: 800 26px system-ui, sans-serif; margin: 4px 0 6px; color: #ff6b6b; letter-spacing: .5px; }
-  .sessao-grande.conectado { color: #4cc38a; } .sessao-grande.conectando { color: #e9a23b; }
+  .sessao-grande.st-conectado { color: #4cc38a; } .sessao-grande.st-conectando { color: #e9a23b; }
+  .terminal { background: #05080b; border: 1px solid var(--borda); border-radius: 12px; padding: 14px 16px; margin: 0;
+    font: 14px/1.45 Consolas, "Cascadia Mono", monospace; color: #d6dee8; white-space: pre-wrap; overflow: auto; min-height: 60vh; }
+  .terminal .b { font-weight: 700; color: #fff; } .terminal .vd { color: #4cc38a; } .terminal .am { color: #e9c43b; }
+  .terminal .vm { color: #ff6b6b; } .terminal .ci { color: #7d8b99; }
   .botao-grande { width: 100%; border: 0; border-radius: 14px; padding: 18px 12px; font: 800 18px system-ui, sans-serif; color: #fff; cursor: pointer; margin-top: 8px; }
   .botao-grande.verde { background: linear-gradient(180deg, #22a06b, #157a50); }
   .botao-grande.vermelho { background: linear-gradient(180deg, #d64545, #a12c2c); }
@@ -254,6 +258,7 @@
     <!-- ===== trilho de apps ===== -->
     <nav class="trilho" id="trilho">
       <button data-app="voo" title="Voo: preparar e conectar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v7"/><path d="M6.3 7.3a8 8 0 1 0 11.4 0"/></svg></button>
+      <button data-app="painel" title="Painel (igual ao terminal)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/></svg></button>
       <button data-app="inicio" class="ativo" title="Início"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg></button>
       <button data-app="plano" title="Plano de voo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="6" r="2.2"/><circle cx="18" cy="18" r="2.2"/><path d="M8.2 6H15a3 3 0 0 1 0 6H9a3 3 0 0 0 0 6h6.8"/></svg></button>
       <button data-app="mapa" title="Mapa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/></svg></button>
@@ -304,9 +309,18 @@
         </div>
       </section>
 
+      <!-- ===== PAINEL (o mesmo do terminal) ===== -->
+      <section class="tela" id="t-painel">
+        <div class="cab"><h1>Painel</h1><span class="dica">O mesmo painel do terminal, ao vivo</span></div>
+        <div class="corpo"><pre class="terminal" id="painelTexto">…</pre></div>
+      </section>
+
       <!-- ===== AJUSTES ===== -->
       <section class="tela" id="t-ajustes">
-        <div class="cab"><h1>Ajustes</h1><button class="botao ac" onclick="salvarAjustes()">Salvar</button></div>
+        <div class="cab"><h1>Ajustes</h1>
+          <button class="botao" onclick="postAviso('/api/testar_esc', {})" title="Traz o simulador para a frente e aperta ESC (o mesmo da chegada)">Testar ESC</button>
+          <button class="botao" onclick="if(confirm('Voltar todos os ajustes ao padrão?')) postAviso('/api/ajustes', {restaurar:true}).then(carregarAjustes)">Restaurar padrão</button>
+          <button class="botao ac" onclick="salvarAjustes()">Salvar</button></div>
         <div class="corpo"><div id="ajGrupos" class="aj-grupos"></div></div>
       </section>
 
@@ -631,6 +645,7 @@ function abrir(nome) {
   if (nome === "diario") carregarDiario();
   if (nome === "voo") carregarVoo();
   if (nome === "ajustes") carregarAjustes();
+  if (nome === "painel") carregarPainel();
   if (nome === "cartas" && !caAtual) { const dst = planoAtual ? planoAtual.destino || "" : ""; buscarCartas(/^S/i.test(dst) ? dst : ""); }
   if (estado) desenhar(estado);
 }
@@ -1139,16 +1154,45 @@ function desenharVoo() {
 }
 function desenharSessao(st, msg) {
   const nomes = { desconectado: "DESCONECTADO", conectando: "CONECTANDO…", conectado: "CONECTADO", erro: "NÃO CONECTOU" };
-  const sel = $("tpSessao"); sel.textContent = nomes[st] || st; sel.className = "selo sessao " + st;
+  const sel = $("tpSessao"); sel.textContent = nomes[st] || st; sel.className = "selo sessao st-" + st;
   if (!$("vSessao")) return;
-  $("vSessao").textContent = nomes[st] || st; $("vSessao").className = "sessao-grande " + st;
+  $("vSessao").textContent = nomes[st] || st; $("vSessao").className = "sessao-grande st-" + st;
   $("vSessaoMsg").textContent = msg || "";
   $("vConectar").disabled = st === "conectando" || st === "conectado";
   $("vDesconectar").disabled = !(st === "conectando" || st === "conectado");
 }
 setInterval(() => { if (telaAtual === "voo") carregarVoo(); }, 3000);
 
+/* ================= Painel (igual ao terminal) ================= */
+function ansiParaHtml(t) {
+  const cls = { "1": "b", "92": "vd", "93": "am", "91": "vm", "90": "ci" };
+  let abertos = 0;
+  const h = esc(t).replace(/\x1b\[([\d;]*)m/g, (_, c) => {
+    let out = "";
+    c.split(";").forEach(k => {
+      if (k === "0" || k === "") { out += "</span>".repeat(abertos); abertos = 0; }
+      else if (cls[k]) { out += `<span class="${cls[k]}">`; abertos++; }
+    });
+    return out;
+  });
+  return h + "</span>".repeat(abertos);
+}
+async function carregarPainel() {
+  try {
+    const j = await (await fetch("/api/painel", { cache: "no-store" })).json();
+    const pre = $("painelTexto"), noFim = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
+    pre.innerHTML = ansiParaHtml(j.painel || ("Desconectado do simulador. Conecte na tela Voo.\n\nÚltimas mensagens:\n"
+      + ((j.eventos || []).map(x => "   " + x).join("\n") || "   (nenhuma)")));
+    if (noFim) pre.scrollTop = pre.scrollHeight;
+  } catch (e) {}
+}
+setInterval(() => { if (telaAtual === "painel") carregarPainel(); }, 1000);
+
 /* ================= Ajustes ================= */
+async function postAviso(url, corpo) {
+  try { const j = await (await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(corpo) })).json(); aviso(j.mensagem || "Ok"); return j; } catch (e) { aviso("Sem resposta do PC"); }
+}
 let ajCampos = null;
 async function carregarAjustes() {
   try { ajCampos = (await (await fetch("/api/ajustes", { cache: "no-store" })).json()).campos; } catch (e) { return; }
