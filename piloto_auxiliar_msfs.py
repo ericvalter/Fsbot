@@ -719,6 +719,9 @@ def tempo_para_subir(taxa):
 
 
 # ---------------- Knob de HDG ----------------
+LIMITE_GIRO_S = 6.0             # tempo máximo girando o knob de HDG de uma vez
+
+
 def girar_ate(aq, inc, dec, alvo, max_rodadas=60):
     """
     Gira o knob de HDG (INC/DEC) até chegar no alvo, conferindo a cada rodada.
@@ -727,8 +730,13 @@ def girar_ate(aq, inc, dec, alvo, max_rodadas=60):
     """
     cliques = 0
     atual = em_graus(ler(aq, "AUTOPILOT_HEADING_LOCK_DIR"))
+    inicio, sem_progresso = time.time(), 0
     for _ in range(max_rodadas):
         if atual is None:
+            break
+        # não segura o programa: para ao desconectar/fechar, no limite de tempo
+        # ou se o knob não está respondendo
+        if PARAR.is_set() or DESCONECTAR.is_set() or time.time() - inicio > LIMITE_GIRO_S:
             break
         erro = erro_com_sinal(alvo, atual)
         if abs(erro) <= PRECISAO:
@@ -746,7 +754,10 @@ def girar_ate(aq, inc, dec, alvo, max_rodadas=60):
         if n == 1 and abs(erro_com_sinal(alvo, novo)) >= abs(erro):
             atual = novo
             break
+        sem_progresso = sem_progresso + 1 if abs(erro_com_sinal(alvo, novo)) >= abs(erro) else 0
         atual = novo
+        if sem_progresso >= 3:
+            break
     return atual, cliques
 
 
@@ -2965,11 +2976,14 @@ if __name__ == "__main__":
             time.sleep(0.5)
     except KeyboardInterrupt:
         pass
+    if SESSAO["estado"] in ("conectando", "conectado"):
+        print("\nEncerrando: voltando a simulação para 1x e desconectando…", flush=True)
     DESCONECTAR.set()                      # devolve 1x e desconecta, se estiver conectado
-    for _ in range(30):
+    for _ in range(40):
         if SESSAO["estado"] not in ("conectando", "conectado"):
             break
-        time.sleep(0.2)
+        time.sleep(0.1)
     PARAR.set()
-    trabalho.join(timeout=3)
-    print("\nEncerrado.")
+    trabalho.join(timeout=2)
+    print("Encerrado.", flush=True)
+    os._exit(0)                            # não espera conexões/threads que ficaram abertas
