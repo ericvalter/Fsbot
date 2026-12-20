@@ -22,7 +22,9 @@ Faz duas coisas ao mesmo tempo:
 
 5. Pausa da aceleração (ex.: para responder o ATC)
    - Tecla P no terminal (ou Ctrl+Shift+P com o simulador em foco, se a
-     biblioteca "keyboard" estiver instalada) desce para 1x e segura.
+     biblioteca "keyboard" estiver instalada) congela a aceleração: o
+     programa não sobe nem desce a taxa (nem em alarmes ou ao desconectar);
+     ela fica como você deixar.
    - Apertando de novo, volta ao normal e sobe até 16x quando estiver estável.
    - O HDG continua sendo sincronizado durante a pausa.
 
@@ -113,7 +115,6 @@ TEMPO_ESTAVEL_POR_TAXA = {
     4: 3.0,   # segura em 4x antes de ir a 8x
     8: 3.0,   # segura em 8x antes de ir a 16x (aviões que permitem 16x)
 }
-TAXA_PAUSA = 1                  # taxa usada enquanto a aceleração está pausada (ex.: ATC)
 # --- Chegada ---
 DESTINO_MANUAL = ""             # ex.: "SBGR" — nome mostrado no painel
 # Coordenadas do destino em graus decimais (ex.: SBGR = -23.4356, -46.4731).
@@ -974,7 +975,7 @@ def desenhar(e, d, leituras):
                  f"(o script não muda a taxa — aperte M ou o botão TAXA para o automático)")
     elif e["pausado"]:
         L.append(f"   Situação    : {AMARELO}{NEGRITO}PAUSADO{RESET} "
-                 f"(segurando em {TAXA_PAUSA}x — aperte P ou o botão ▶ ACELERAR)")
+                 f"(não mexo na taxa — aperte P ou o botão ▶ ACELERAR)")
     elif motivo:
         L.append(f"   Situação    : {VERMELHO}INSTÁVEL{RESET} ({motivo})")
     elif esta_estavel(d):
@@ -2331,12 +2332,14 @@ def main():
         e["estavel_desde"] = None
         e["preparando_curva"] = False
         if e["pausado"]:
-            registrar(f"PAUSA: descendo para {TAXA_PAUSA}x e segurando.", AMARELO)
+            registrar("PAUSA: não mexo mais na taxa da simulação até você retomar.", AMARELO)
         else:
             registrar("RETOMADO: volta a acelerar quando estiver estável.", VERDE)
 
     def mudar_taxa(subir, motivo, cor=""):
         """Manda um degrau de taxa, respeitando a espera entre comandos."""
+        if e["pausado"]:                    # em pausa o programa nunca mexe na taxa
+            return False
         if time.time() - e["momento_taxa"] < ESPERA_APOS_TAXA:
             return False
         (taxa_mais if subir else taxa_menos)()
@@ -2447,7 +2450,11 @@ def main():
             bipar()
 
     def ir_para_1x(taxa_atual, motivo):
-        """Desce direto para 1x (vários comandos seguidos) e para de acelerar."""
+        """Desce direto para 1x (vários comandos seguidos) e para de acelerar.
+        Em pausa não faz nada: a taxa fica como o jogador deixou."""
+        if e["pausado"]:
+            registrar(f"{motivo.capitalize()} (em pausa: não mexo na taxa).", AMARELO)
+            return
         taxa = taxa_atual or 1
         enviados = 0
         while taxa > 1:
@@ -2575,8 +2582,9 @@ def main():
                 e["chegada_feita"] = True
                 registrar(f"Faltam {dist:.1f} NM para o destino.", AMARELO)
                 # 1) desce para 1x e para de acelerar
-                ir_para_1x(d["taxa"], f"{DISTANCIA_MENU_NM} NM do destino")
-                d["taxa"] = 1
+                if not e["pausado"]:
+                    ir_para_1x(d["taxa"], f"{DISTANCIA_MENU_NM} NM do destino")
+                    d["taxa"] = 1
                 # 3) abre o menu (ESC) ou pausa
                 feito = False
                 if ACAO_CHEGADA == "menu":
@@ -2703,17 +2711,7 @@ def main():
             if TAXA_MANUAL["sim"]:
                 pass                                # modo manual: nenhum comando de taxa
             elif e["pausado"]:
-                if (taxa is not None and taxa > TAXA_PAUSA
-                        and time.time() - e["momento_taxa"] >= ESPERA_APOS_TAXA):
-                    # desce direto até a taxa da pausa
-                    t, n = taxa, 0
-                    while t > TAXA_PAUSA:
-                        taxa_menos()
-                        t /= 2
-                        n += 1
-                        time.sleep(0.15)
-                    e["momento_taxa"] = time.time()
-                    registrar(f"COMANDO SIM_RATE_DECR x{n}: {taxa:g}x -> {t:g}x (pausa)", AMARELO)
+                pass                                # pausa: nenhum comando de taxa
             elif taxa is not None and not e["preparando_curva"]:
                 if motivo:
                     e["estavel_desde"] = None
@@ -2766,8 +2764,8 @@ def main():
         print("\nEncerrado.")
         PARAR.set()
     finally:
-        # ao parar/desconectar: devolve a simulação em 1x (a não ser na taxa manual)
-        if not TAXA_MANUAL["sim"]:
+        # ao parar/desconectar: devolve a simulação em 1x (a não ser na taxa manual ou em pausa)
+        if not TAXA_MANUAL["sim"] and not e["pausado"]:
             try:
                 taxa = ler(aq, "SIMULATION_RATE")
                 for _ in range(6):

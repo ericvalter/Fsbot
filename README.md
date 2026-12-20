@@ -129,6 +129,11 @@ digite seu usuário do SimBrief na aba *Plano de voo*.
 Teclas no terminal: **P** pausa/retoma a aceleração, **D** despausa o simulador,
 **Ctrl+C** sai.
 
+**Pausa da aceleração:** em pausa o programa **não mexe na taxa da simulação de jeito
+nenhum**, nem para subir nem para descer. Isso vale também para os alarmes (piloto automático,
+stall, desvio), o ESC, a chegada a 30 NM e o desconectar: a taxa fica como você deixar. Os
+alarmes, o HDG e a pausa do simulador continuam funcionando.
+
 Os ajustes salvos na janela ficam em `ajustes_piloto.json`, na mesma pasta.
 
 ## Ferramentas (`ferramentas/`)
