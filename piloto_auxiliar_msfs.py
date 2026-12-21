@@ -80,6 +80,7 @@ SEM_INTERCEPTO_ULTIMOS_S = 60   # s de voo antes do WP: só mantém o curso (sem
 REDUZIR_PERTO_WP = True
 TEMPO_ANTES_WP = 90             # segundos de voo até o próximo waypoint
 TAXA_PERTO_WP = 2               # taxa máxima nesse trecho
+SO_EM_MODO_HDG = True           # só mexe no HDG se o piloto automático estiver no modo HDG
 CURVA_GRANDE = 3.0              # graus: acima disso, reduz para 2x antes de girar o HDG
 # Obs.: o knob anda de 1 em 1 grau, então HDG - CRS pode ficar até 0,5°.
 
@@ -406,6 +407,9 @@ def montar_lentas():
         "ap_bruto": ap,
         "ap": None if ap is None else bool(ap),
         "ap_algum": algum_ap(b),
+        # modo HDG do piloto automático: True/False, ou None se ainda não foi lido
+        "modo_hdg_ap": (None if not isinstance(b.get("ap_hdg_lock"), (int, float))
+                        else b.get("ap_hdg_lock") > 0.5),
         "stall": None if b.get("stall_bruto") is None else bool(b.get("stall_bruto")),
         "chao": None if chao is None else bool(chao),
     }
@@ -1203,6 +1207,7 @@ AJUSTAVEIS = [
     ("Segurança", "DESVIO_PAUSA_S", "Pausa o MSFS após X s de alarme de rota", 10, 10, 3600, None),
 ]
 BOOLEANOS = [
+    ("Rota (modo HDG)", "SO_EM_MODO_HDG", "Só mexer no HDG com o AP no modo HDG"),
     ("Rota (modo HDG)", "CORRIGIR_DESVIO", "Corrigir vento e desvio da rota"),
     ("Rota (modo HDG)", "REDUZIR_PERTO_WP", "Reduzir a taxa perto do waypoint"),
     ("Aceleração", "EXIGIR_AP", "Só acelerar com o piloto automático ligado"),
@@ -1847,7 +1852,8 @@ def estado_para_web(endereco):
         "fonte": d.get("fonte"), "proa": d.get("proa"), "trilha": d.get("trilha"),
         "wp_id": d.get("prox_id"), "wp_dist": d.get("prox_dist"),
         "wp_tempo": tempo_ate_wp(d) if d else None,
-        "modo_hdg": "automático" if e.get("modo") == "auto" else "manual",
+        "modo_hdg": ("parado (AP fora do modo HDG)" if e.get("em_modo_hdg") is False
+                     else "automático" if e.get("modo") == "auto" else "manual"),
         "alt": d.get("alt"), "vs": d.get("vs"), "gs": d.get("gs"),
         "lat": lat, "lon": lon, "wp_lat": wp_lat, "wp_lon": wp_lon,
         "dest_lat": dest_lat, "dest_lon": dest_lon,
@@ -2264,6 +2270,7 @@ def main():
     e = {
         # HDG
         "modo": "auto",
+        "em_modo_hdg": True,     # False quando o AP não está no modo HDG
         "ultimo_enviado": None,
         "momento_envio": 0.0,
         "crs_quando_pausou": None,
@@ -2601,7 +2608,21 @@ def main():
 
             # ================= 1) HDG = CRS =================
             # no chão (táxi, depois do pouso) não mexe no knob de HDG
-            if d["crs"] is not None and d["hdg"] is not None and not d["chao"]:
+            # fora do modo HDG (ex.: NAV/LNAV/GPS) o programa não mexe no knob de HDG
+            em_hdg = d.get("modo_hdg_ap") is True or not SO_EM_MODO_HDG
+            if em_hdg != e["em_modo_hdg"]:
+                e["em_modo_hdg"] = em_hdg
+                if em_hdg:
+                    # o knob pode ter mudado enquanto estava em outro modo: recomeça do zero
+                    e["ultimo_enviado"] = None
+                    e["alvo_tentado"] = None
+                    e["base_pendente"] = False
+                    e["suspeitas"] = 0
+                    registrar("Piloto automático no modo HDG: volto a ajustar o HDG.", VERDE)
+                else:
+                    registrar("Piloto automático fora do modo HDG: não mexo no HDG.", AMARELO)
+            if (em_hdg and d["crs"] is not None and d["hdg"] is not None
+                    and not d["chao"]):
                 crs, hdg = d["crs"], d["hdg"]
                 alvo = calcular_hdg_alvo(d, e)
                 assentou = agora - e["momento_envio"] > ESPERA_APOS_ENVIO
