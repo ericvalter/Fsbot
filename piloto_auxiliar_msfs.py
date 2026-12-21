@@ -131,6 +131,10 @@ DESTINO_LON = None
 #   "alvo"        = variável GPS_TARGET_DISTANCE
 FONTE_DISTANCIA = "auto"
 DISTANCIA_MENU_NM = 30          # milhas náuticas do destino para abrir o menu
+CHEGADA_POR_RAMPA = True        # True = para quando o sinal de rampa (vertical path) chegar,
+                                # em vez de parar a DISTANCIA_MENU_NM
+RAMPA_DIST_MAX_NM = 50          # só aceita o sinal de rampa a menos de X NM do destino
+DISTANCIA_RESERVA_NM = 10       # com a rampa ligada: se o sinal não vier, para mesmo assim aqui
 ACAO_CHEGADA = "menu"           # "menu" = traz o simulador para a frente e aperta ESC
                                 # "pausar" = só pausa o simulador (PAUSE_ON)
 USAR_TECLADO_GLOBAL = False     # True = escuta o teclado do Windows inteiro (ESC e atalho abaixo).
@@ -348,6 +352,8 @@ LEITURAS_LENTAS = [
     ("ap_hdg_lock", "AUTOPILOT_HEADING_LOCK"),     # o A400M não usa o MASTER padrão:
     ("ap_alt_lock", "AUTOPILOT_ALTITUDE_LOCK"),    # vários sinais aumentam a chance
     ("ap_nav_lock", "AUTOPILOT_NAV1_LOCK"),        # de perceber o AP desligando
+    ("gsi_valido", "HSI_GSI_NEEDLE_VALID"),        # rampa (glideslope do ILS ou glidepath do GPS)
+    ("ap_gs_hold", "AUTOPILOT_GLIDESLOPE_HOLD"),   # rampa capturada pelo piloto automático
     ("chao_bruto", "SIM_ON_GROUND"),
     ("ete", "GPS_ETE"),
     ("gs", "GROUND_VELOCITY"),
@@ -410,6 +416,8 @@ def montar_lentas():
         # modo HDG do piloto automático: True/False, ou None se ainda não foi lido
         "modo_hdg_ap": (None if not isinstance(b.get("ap_hdg_lock"), (int, float))
                         else b.get("ap_hdg_lock") > 0.5),
+        "rampa": bool(b.get("gsi_valido")) or bool(b.get("ap_gs_hold")),
+        "rampa_capturada": bool(b.get("ap_gs_hold")),
         "stall": None if b.get("stall_bruto") is None else bool(b.get("stall_bruto")),
         "chao": None if chao is None else bool(chao),
     }
@@ -1004,13 +1012,15 @@ def desenhar(e, d, leituras):
     L.append(f"{NEGRITO} CHEGADA{RESET}")
     dist = d["dist_destino"]
     if e["chegada_feita"]:
-        L.append(f"   {VERDE}Chegou a {DISTANCIA_MENU_NM} NM: menu aberto, aceleração parada.{RESET}")
+        L.append(f"   {VERDE}Chegada ({e.get('chegada_motivo') or 'destino'}): menu aberto, aceleração parada.{RESET}")
     nome = d["destino_id"] or "(não informado pelo GPS)"
     L.append(f"   Destino final: {NEGRITO}{nome}{RESET}")
     if dist is not None:
         cor_d = AMARELO if dist < DISTANCIA_MENU_NM * 1.5 else ""
         L.append(f"   Distância    : {cor_d}{NEGRITO}{dist:.1f} NM{RESET}   "
-                 f"(fonte: {d['fonte_dist']})   abre o menu a {DISTANCIA_MENU_NM} NM")
+                 f"(fonte: {d['fonte_dist']})   "
+                 + (f"para no sinal de rampa (ou a {DISTANCIA_RESERVA_NM} NM)" if CHEGADA_POR_RAMPA
+                    else f"abre o menu a {DISTANCIA_MENU_NM} NM"))
     else:
         L.append(f"   Distância    : ---   (fonte: {d['fonte_dist']} sem dados)")
 
@@ -1202,11 +1212,14 @@ AJUSTAVEIS = [
     ("Rota (modo HDG)", "RETOMAR_APOS_S", "Volta ao automático após (s, 0 = nunca)", 10, 0, 3600, None),
     ("Rota (modo HDG)", "TEMPO_ANTES_WP", "Reduz a taxa a X s do waypoint", 10, 0, 900, "t_wp"),
     ("Rota (modo HDG)", "TAXA_PERTO_WP", "Taxa máxima perto do waypoint (x)", TAXAS, 1, 32, None),
-    ("Chegada", "DISTANCIA_MENU_NM", "Abre o menu a X NM do destino", 1, 0, 500, "dist_destino"),
+    ("Chegada", "DISTANCIA_MENU_NM", "Abre o menu a X NM do destino (sem rampa)", 1, 0, 500, "dist_destino"),
+    ("Chegada", "RAMPA_DIST_MAX_NM", "Aceita o sinal de rampa a menos de (NM)", 5, 5, 200, None),
+    ("Chegada", "DISTANCIA_RESERVA_NM", "Sem sinal de rampa, para a (NM)", 1, 0, 100, None),
     ("Segurança", "DESVIO_ALARME_NM", "Alarme se sair da rota mais de (NM)", 0.5, 0.2, 50, None),
     ("Segurança", "DESVIO_PAUSA_S", "Pausa o MSFS após X s de alarme de rota", 10, 10, 3600, None),
 ]
 BOOLEANOS = [
+    ("Chegada", "CHEGADA_POR_RAMPA", "Parar quando o sinal de rampa (vertical path) chegar"),
     ("Rota (modo HDG)", "SO_EM_MODO_HDG", "Só mexer no HDG com o AP no modo HDG"),
     ("Rota (modo HDG)", "CORRIGIR_DESVIO", "Corrigir vento e desvio da rota"),
     ("Rota (modo HDG)", "REDUZIR_PERTO_WP", "Reduzir a taxa perto do waypoint"),
@@ -1846,7 +1859,7 @@ def estado_para_web(endereco):
                 "pitch_ok": VAR_PITCH_OK, "pitch_ruim": VAR_PITCH_RUIM,
                 "vs_ok": VAR_VS_OK, "vs_ruim": VAR_VS_RUIM},
         "dist": d.get("dist_destino"), "fonte_dist": d.get("fonte_dist"),
-        "dist_menu": DISTANCIA_MENU_NM,
+        "dist_menu": DISTANCIA_RESERVA_NM if CHEGADA_POR_RAMPA else DISTANCIA_MENU_NM,
         "destino": d.get("destino_id") or (dados_plano or {}).get("destino"),
         "hdg": d.get("hdg"), "alvo": det[3] if det else None, "crs": d.get("crs"),
         "fonte": d.get("fonte"), "proa": d.get("proa"), "trilha": d.get("trilha"),
@@ -2582,15 +2595,32 @@ def main():
                           f"conversão ajustada.", AMARELO)
             agora = time.time()
 
-            # ================= 0) Chegada a 30 NM =================
+            # ================= 0) Chegada: sinal de rampa ou distância =================
             dist = d["dist_destino"]
-            if (not e["chegada_feita"] and dist is not None and not d["chao"]
-                    and dist <= DISTANCIA_MENU_NM):
+            motivo_chegada = None
+            if not e["chegada_feita"] and not d["chao"]:
+                if CHEGADA_POR_RAMPA:
+                    # rampa: precisa estar perto do destino (evita o ILS da decolagem).
+                    # Sem distância conhecida, só vale a rampa capturada pelo AP.
+                    perto_destino = dist is not None and dist <= RAMPA_DIST_MAX_NM
+                    if d.get("rampa") and (perto_destino or d.get("rampa_capturada")):
+                        e["rampa_desde"] = e.get("rampa_desde") or agora
+                    else:
+                        e["rampa_desde"] = None
+                    if e["rampa_desde"] and agora - e["rampa_desde"] >= 3:   # 3 s firme: evita um pulo do sinal
+                        motivo_chegada = "sinal de rampa (vertical path)"
+                    elif dist is not None and dist <= DISTANCIA_RESERVA_NM:
+                        motivo_chegada = f"{DISTANCIA_RESERVA_NM} NM do destino, sem sinal de rampa"
+                elif dist is not None and dist <= DISTANCIA_MENU_NM:
+                    motivo_chegada = f"{DISTANCIA_MENU_NM} NM do destino"
+            if motivo_chegada:
                 e["chegada_feita"] = True
-                registrar(f"Faltam {dist:.1f} NM para o destino.", AMARELO)
+                e["chegada_motivo"] = motivo_chegada
+                faltam = f" Faltam {dist:.1f} NM para o destino." if dist is not None else ""
+                registrar(f"Chegada: {motivo_chegada}.{faltam}", AMARELO)
                 # 1) desce para 1x e para de acelerar
                 if not e["pausado"]:
-                    ir_para_1x(d["taxa"], f"{DISTANCIA_MENU_NM} NM do destino")
+                    ir_para_1x(d["taxa"], motivo_chegada)
                     d["taxa"] = 1
                 # 3) abre o menu (ESC) ou pausa
                 feito = False
