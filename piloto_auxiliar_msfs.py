@@ -1132,7 +1132,7 @@ SESSAO = {"estado": "desconectado", "mensagem": "Prepare o voo e conecte ao simu
 # plano escolhido antes de conectar: "simbrief", "pln" (arquivo), "destino" (ICAO) ou "gps"
 PLANO_ESCOLHA = {"tipo": "gps", "arquivo": None, "destino": None, "versao": 0}
 PEDIDOS = {"despausar": False, "hdg_auto": False, "alternar_pausa": False, "alternar_manual": False,
-           "acoes": []}
+           "acoes": [], "taxa_passos": []}   # taxa_passos: "mais"/"menos" (botões, só na taxa manual)
 # comandos de cabine que o tablet pode mandar (nome no tablet -> evento do simulador, texto)
 ACOES_CABINE = {
     "autobrake_mais": ("INCREASE_AUTOBRAKE_CONTROL", "autobrake +1"),
@@ -2136,7 +2136,16 @@ def iniciar_servidor_web():
                              "taxa_manual": ("alternar_manual", "Modo da taxa trocado"),
                              "despausar": ("despausar", "Despausar enviado"),
                              "hdg_auto": ("hdg_auto", "HDG automático enviado")}
-                if acao in ACOES_CABINE:
+                if acao in ("taxa_mais", "taxa_menos"):
+                    if not TAXA_MANUAL["sim"]:
+                        self.responder(200, {"ok": False, "mensagem":
+                                             "Os botões + e − só funcionam na taxa manual"})
+                    else:
+                        PEDIDOS["taxa_passos"].append("mais" if acao == "taxa_mais" else "menos")
+                        self.responder(200, {"ok": True, "mensagem":
+                                             "Aumentando a taxa" if acao == "taxa_mais"
+                                             else "Diminuindo a taxa"})
+                elif acao in ACOES_CABINE:
                     PEDIDOS["acoes"].append(acao)
                     self.responder(200, {"ok": True, "mensagem": "Enviado: " + ACOES_CABINE[acao][1]})
                 elif acao in mensagens:
@@ -2518,6 +2527,15 @@ def main():
                               "Volte ao automático (botão TAXA ou tecla M).", AMARELO)
                 else:
                     alternar_pausa()
+            while PEDIDOS["taxa_passos"]:          # botões + e − (só na taxa manual)
+                passo = PEDIDOS["taxa_passos"].pop(0)
+                if not TAXA_MANUAL["sim"]:
+                    continue
+                (taxa_mais if passo == "mais" else taxa_menos)()
+                e["momento_taxa"] = time.time()
+                registrar(f"COMANDO {'SIM_RATE_INCR' if passo == 'mais' else 'SIM_RATE_DECR'}: "
+                          f"botão {'+' if passo == 'mais' else '−'} (taxa manual)", CINZA)
+                time.sleep(0.15)
             if PEDIDOS["alternar_manual"]:         # botão TAXA (janela/tablet) ou tecla M
                 PEDIDOS["alternar_manual"] = False
                 TAXA_MANUAL["sim"] = not TAXA_MANUAL["sim"]

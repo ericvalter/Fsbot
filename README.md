@@ -134,6 +134,10 @@ modo **HDG** (`AUTOPILOT HEADING LOCK`). Em NAV, LNAV, GPS ou outro modo, ele n�
 Ao voltar para HDG, recomeça a seguir a rota. Dá para desligar essa trava na janela de
 ajustes (`SO_EM_MODO_HDG`).
 
+**Botões − e +:** ao lado da taxa (SIM Nx), na interface do PC e do tablet, diminuem e
+aumentam a taxa da simulação. Só funcionam com a **taxa manual** ligada (toque na caixa da
+taxa para trocar); no automático ficam apagados.
+
 **Pausa da aceleração:** em pausa o programa **não mexe na taxa da simulação de jeito
 nenhum**, nem para subir nem para descer. Isso vale também para os alarmes (piloto automático,
 stall, desvio), o ESC, a chegada a 30 NM e o desconectar: a taxa fica como você deixar. Os

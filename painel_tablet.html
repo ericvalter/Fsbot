@@ -50,12 +50,15 @@
   .corpo { flex: 1; overflow-y: auto; padding: 12px; min-height: 0; }
 
   /* ---------- dock (sempre visível) ---------- */
-  .dock { flex: none; display: grid; grid-template-columns: 1.35fr 1fr 120px; gap: 8px; padding: 8px;
+  .dock { flex: none; display: grid; grid-template-columns: 1.35fr 1fr 52px 120px 52px; gap: 8px; padding: 8px;
     background: #080c11; border-top: 1px solid #1a2430; }
   .play { border: 0; border-radius: 12px; font-size: clamp(20px, 3.2vw, 30px); font-weight: 800; color: #fff; cursor: pointer;
     letter-spacing: .5px; box-shadow: 0 3px 0 rgba(0,0,0,.45); padding: 12px 6px; }
   .play:active { transform: translateY(2px); box-shadow: none; }
   .play.manual { background: #4b5d6b; }
+  .passo-taxa { border: 0; border-radius: 12px; background: var(--cartao2); color: inherit; font-size: 28px; font-weight: 800; cursor: pointer; }
+  .passo-taxa:active { transform: translateY(2px); }
+  .passo-taxa:disabled { opacity: .3; cursor: not-allowed; }
   button.caixa { border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
   .caixa.taxa.manual { outline: 2px solid #e9a23b; }
   .play.acelerar { background: var(--verde); } .play.pausar { background: var(--laranja); } .play.aguarda { background: #3c4a5a; }
@@ -565,7 +568,9 @@
   <div class="dock">
     <button id="play" class="play aguarda" onclick="comando(estado && estado.manual ? 'taxa_manual' : 'play_pause')">…</button>
     <div id="distCaixa" class="caixa"><div class="r" id="destinoNome">Destino</div><div class="v" id="distValor">--- NM</div></div>
+    <button class="passo-taxa" id="taxaMenos" title="Diminuir a taxa (só na taxa manual)" onclick="comando('taxa_menos')" disabled>−</button>
     <button class="caixa taxa" id="taxaCaixa" title="Taxa automática ou manual" onclick="comando('taxa_manual')"><div class="r" id="taxaModo">Sim · auto</div><div class="v" id="taxaValor">--</div></button>
+    <button class="passo-taxa" id="taxaMais" title="Aumentar a taxa (só na taxa manual)" onclick="comando('taxa_mais')" disabled>+</button>
   </div>
 </div>
 
@@ -1633,6 +1638,8 @@ function desenhar(s) {
   const play = $("play");
   $("taxaModo").textContent = s.manual ? "Sim · manual" : "Sim · auto";
   $("taxaCaixa").classList.toggle("manual", !!s.manual);
+  const passosOk = !!s.manual && s.sessao === "conectado";   /* + e − só na taxa manual */
+  $("taxaMenos").disabled = $("taxaMais").disabled = !passosOk;
   if (s.manual) { play.textContent = "✋  TAXA MANUAL"; play.className = "play manual"; }
   else if (s.pausado) { play.textContent = "▶  ACELERAR"; play.className = "play acelerar"; }
   else { play.textContent = "❚❚  PAUSAR"; play.className = "play pausar"; }
