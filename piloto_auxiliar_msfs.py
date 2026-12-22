@@ -169,10 +169,13 @@ VAR_VS_RUIM = 600    # fpm/s PICO: VS mudando mais rápido -> desce para 2x (≈
 PITCH_LIMITE = 25    # graus: só como segurança (atitude anormal)
 VS_LIMITE = 3000     # pés/min: só como segurança
 
-# Curva: só informativo no painel (curva NÃO desacelera)
+# Curva: valores do painel
 RUMO_OK = 3.0        # graus: proa x HDG, ou trilha x CRS
 GIRO_OK = 0.5        # graus por segundo de voo
-REDUZIR_ANTES_DA_CURVA = False  # True = desce para 2x antes de girar o HDG > 3°
+REDUZIR_ANTES_DA_CURVA = True   # desce direto para TAXA_CURVA ANTES de girar o HDG numa curva
+CURVA_REDUZIR = 10.0            # graus: curva a partir da qual reduz antes de girar
+TAXA_CURVA = 2                  # taxa máxima durante a curva
+CURVA_TERMINOU = 5.0            # graus: proa a menos disso do HDG = curva terminada (libera subir)
 
 # Subida/descida: altitude atual x altitude selecionada no piloto automático
 USAR_ALT_ALVO = True # False se o A400M não usar a altitude padrão do AP
@@ -1210,6 +1213,8 @@ AJUSTAVEIS = [
     ("Rota (modo HDG)", "ZONA_MORTA_HDG", "Só gira o HDG acima de (°)", 0.5, 0, 20, None),
     ("Rota (modo HDG)", "TOLERANCIA_JOGADOR", "Conta como ajuste seu acima de (°)", 1, 1, 30, None),
     ("Rota (modo HDG)", "RETOMAR_APOS_S", "Volta ao automático após (s, 0 = nunca)", 10, 0, 3600, None),
+    ("Rota (modo HDG)", "CURVA_REDUZIR", "Reduz antes de curvas maiores que (°)", 1, 3, 90, None),
+    ("Rota (modo HDG)", "TAXA_CURVA", "Taxa máxima durante a curva (x)", TAXAS, 1, 32, None),
     ("Rota (modo HDG)", "TEMPO_ANTES_WP", "Reduz a taxa a X s do waypoint", 10, 0, 900, "t_wp"),
     ("Rota (modo HDG)", "TAXA_PERTO_WP", "Taxa máxima perto do waypoint (x)", TAXAS, 1, 32, None),
     ("Chegada", "DISTANCIA_MENU_NM", "Abre o menu a X NM do destino (sem rampa)", 1, 0, 500, "dist_destino"),
@@ -1222,6 +1227,7 @@ BOOLEANOS = [
     ("Chegada", "CHEGADA_POR_RAMPA", "Parar quando o sinal de rampa (vertical path) chegar"),
     ("Rota (modo HDG)", "SO_EM_MODO_HDG", "Só mexer no HDG com o AP no modo HDG"),
     ("Rota (modo HDG)", "CORRIGIR_DESVIO", "Corrigir vento e desvio da rota"),
+    ("Rota (modo HDG)", "REDUZIR_ANTES_DA_CURVA", "Reduzir a taxa antes de girar o HDG numa curva"),
     ("Rota (modo HDG)", "REDUZIR_PERTO_WP", "Reduzir a taxa perto do waypoint"),
     ("Aceleração", "EXIGIR_AP", "Só acelerar com o piloto automático ligado"),
     ("Segurança", "VERIFICAR_AP", "Alarme se o piloto automático desligar"),
@@ -2709,37 +2715,42 @@ def main():
                           and alvo != e["alvo_tentado"]):
                         curva = diferenca(hdg, alvo)
                         taxa = d["taxa"] or 1
-                        if (REDUZIR_ANTES_DA_CURVA and curva > CURVA_GRANDE
-                                and taxa > TAXA_SEGURA and not e["pausado"]
+                        if (REDUZIR_ANTES_DA_CURVA and curva >= CURVA_REDUZIR
+                                and taxa > TAXA_CURVA and not e["pausado"]
                                 and not TAXA_MANUAL["sim"]):
-                            # curva grande em alta velocidade: reduz primeiro
-                            if not e["preparando_curva"]:
-                                registrar(f"Curva de {curva:.0f}° à frente: "
-                                          f"reduzindo para {TAXA_SEGURA}x antes.", AMARELO)
-                            e["preparando_curva"] = True
+                            # curva de verdade em alta velocidade: desce direto ANTES de girar
+                            t, n = taxa, 0
+                            while t > TAXA_CURVA:
+                                taxa_menos()
+                                t /= 2
+                                n += 1
+                                time.sleep(0.15)
+                            e["momento_taxa"] = time.time()
                             e["estavel_desde"] = None
-                            mudar_taxa(False, f"preparando curva ({taxa:g}x)", AMARELO)
-                        else:
-                            e["preparando_curva"] = False
-                            e["alvo_tentado"] = alvo
-                            _, icp, der, _ = d.get("alvo_det", (crs, 0, 0, alvo))
-                            registrar(f"Girando HDG {hdg:.0f}° -> {alvo}° "
-                                      f"(CRS {crs:.0f}° {icp:+.0f}° interc. {-der:+.0f}° vento)...")
-                            desenhar(e, d, leituras)
-                            final, cliques = girar_ate(aq, hdg_inc, hdg_dec, alvo)
-                            e["ultimo_enviado"] = round(final) if final is not None else alvo
-                            e["momento_envio"] = time.time()
-                            e["base_pendente"] = True   # pega a referência quando o knob parar
-                            e["suspeitas"] = 0
-                            if curva > CURVA_GRANDE:
-                                e["estavel_desde"] = None  # espera a curva terminar
-                            ok = final is not None and diferenca(final, alvo) <= PRECISAO
-                            registrar(f"COMANDO INC/DEC x{cliques}: HDG agora {final:.0f}°"
-                                      if final is not None else
-                                      f"COMANDO INC/DEC x{cliques}: sem leitura",
-                                      VERDE if ok else AMARELO)
-                            d = escolher_distancia(completar_vs(ler_tudo(aq, forcar_lento=True)))  # dados frescos
-                            agora = time.time()
+                            registrar(f"COMANDO SIM_RATE_DECR x{n}: {taxa:g}x -> {t:g}x "
+                                      f"(curva de {curva:.0f}° à frente, antes de girar)", AMARELO)
+                            d["taxa"] = t
+                            time.sleep(0.3)             # deixa a taxa nova assentar
+                        e["preparando_curva"] = False
+                        e["alvo_tentado"] = alvo
+                        _, icp, der, _ = d.get("alvo_det", (crs, 0, 0, alvo))
+                        registrar(f"Girando HDG {hdg:.0f}° -> {alvo}° "
+                                  f"(CRS {crs:.0f}° {icp:+.0f}° interc. {-der:+.0f}° vento)...")
+                        desenhar(e, d, leituras)
+                        final, cliques = girar_ate(aq, hdg_inc, hdg_dec, alvo)
+                        e["ultimo_enviado"] = round(final) if final is not None else alvo
+                        e["momento_envio"] = time.time()
+                        e["base_pendente"] = True   # pega a referência quando o knob parar
+                        e["suspeitas"] = 0
+                        if curva > CURVA_GRANDE:
+                            e["estavel_desde"] = None  # espera a curva terminar
+                        ok = final is not None and diferenca(final, alvo) <= PRECISAO
+                        registrar(f"COMANDO INC/DEC x{cliques}: HDG agora {final:.0f}°"
+                                  if final is not None else
+                                  f"COMANDO INC/DEC x{cliques}: sem leitura",
+                                  VERDE if ok else AMARELO)
+                        d = escolher_distancia(completar_vs(ler_tudo(aq, forcar_lento=True)))  # dados frescos
+                        agora = time.time()
 
                 elif e["modo"] == "manual":
                     # se você continua mexendo, o relógio recomeça
@@ -2814,6 +2825,12 @@ def main():
                                  else "perto do waypoint" if perto else f"limite de {TAXA_ALTA}x")
                         registrar(f"COMANDO SIM_RATE_DECR x{n}: {taxa:g}x -> {t:g}x ({razao})",
                                   AMARELO)
+
+                elif (REDUZIR_ANTES_DA_CURVA and taxa >= TAXA_CURVA and d.get("hdg") is not None
+                      and d.get("proa") is not None and not d["chao"] and e["modo"] == "auto"
+                      and e.get("em_modo_hdg") and diferenca(d["proa"], d["hdg"]) > CURVA_TERMINOU):
+                    # curva em andamento (proa longe do HDG): não sobe a taxa até terminar
+                    e["estavel_desde"] = None
 
                 elif esta_estavel(d):
                     e["estavel_desde"] = e["estavel_desde"] or agora
