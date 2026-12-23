@@ -369,7 +369,13 @@
           <button class="botao ic" id="sbRecarregar" title="Recarregar" onclick="carregarPlano(true)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
         </div>
         <div class="dividido" id="dividido">
-          <div class="lista" id="planoLista"><div class="erro" id="planoErro"></div><div id="planoConteudo"></div></div>
+          <div class="lista" id="planoLista"><div class="erro" id="planoErro"></div>
+            <div class="cartao" style="margin:6px 0;padding:8px 12px"><b>Parar no ponto</b> <span class="dica" id="rParadaInfo">(fixo da rota ou aeroporto)</span>
+              <div style="display:flex;gap:6px;margin-top:4px">
+                <input id="rParada" placeholder="ex.: CABER ou KXTA" style="flex:1;text-transform:uppercase" onkeydown="if(event.key==='Enter')vParada('rParada')">
+                <button class="botao ac" onclick="vParada('rParada')">Definir</button>
+                <button class="botao" onclick="$('rParada').value='';vParada('rParada')">Limpar</button></div></div>
+            <div id="planoConteudo"></div></div>
           <div class="divisor"><button onclick="modoDivisao('so-lista')">só rota</button><button onclick="modoDivisao('')">rota + mapa</button><button onclick="modoDivisao('so-mapa')">só mapa</button></div>
           <div class="slot" id="slotPlano"></div>
         </div>
@@ -1097,9 +1103,9 @@ async function vSimbrief() {
     await vEscolher({ tipo: "simbrief" });
   } catch (e) { aviso("Sem resposta do PC"); }
 }
-async function vParada() {
+async function vParada(campo = "vParada") {
   try { const j = await (await fetch("/api/ponto_parada", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ nome: $("vParada").value.trim() }) })).json();
+    body: JSON.stringify({ nome: $(campo).value.trim() }) })).json();
     aviso(j.mensagem); if (j.voo) { voo = j.voo; desenharVoo(); } } catch (e) { aviso("Sem resposta do PC"); }
 }
 async function vOpcao(corpo) {
@@ -1660,6 +1666,9 @@ function desenhar(s) {
   if (s.manual) { play.textContent = "✋  TAXA MANUAL"; play.className = "play manual"; }
   else if (s.pausado) { play.textContent = "▶  ACELERAR"; play.className = "play acelerar"; }
   else { play.textContent = "❚❚  PAUSAR"; play.className = "play pausar"; }
+  if (document.activeElement !== $("rParada") && $("rParada").dataset.visto !== String(s.parada || "")) {
+    $("rParada").value = s.parada || ""; $("rParada").dataset.visto = String(s.parada || ""); }
+  $("rParadaInfo").textContent = s.parada ? `(parando a ${s.dist_menu} NM de ${s.parada})` : "(fixo da rota ou aeroporto; vazio = regra normal)";
   $("proxWp").textContent = "Indo para " + (s.wp_id ? s.wp_id + (num(s.wp_dist) ? " · " + s.wp_dist.toFixed(1) + " NM" : "") : "---");
   $("destinoNome").textContent = s.parada ? "Parada " + s.parada : (s.destino ? "Destino " + s.destino : "Destino");
   const caixa = $("distCaixa");

@@ -283,8 +283,59 @@ def distancia_nm(lat1, lon1, lat2, lon2):
     return 2 * 3440.065 * math.asin(math.sqrt(a))
 
 
+def proximo_fixo_por_posicao(fixos, lat, lon):
+    """Próximo fixo do plano pela posição do avião, sem depender do GPS.
+    Acha a perna (fixo i-1 -> fixo i) mais perto do avião, projetando a posição sobre cada
+    perna (plano local em NM). O próximo fixo é o fim dessa perna.
+    Devolve (índice, distância até ele em NM) ou (None, None)."""
+    if not fixos or not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
+        return None, None
+    pts = [(i, f) for i, f in enumerate(fixos) if f.get("lat") is not None and f.get("lon") is not None]
+    if len(pts) < 2:
+        return None, None
+    melhor = None
+    for (_, a), (j, b) in zip(pts, pts[1:]):
+        cl = math.cos(math.radians((a["lat"] + b["lat"] + 2 * lat) / 4))
+        ax, ay = 0.0, 0.0
+        bx, by = (b["lon"] - a["lon"]) * 60 * cl, (b["lat"] - a["lat"]) * 60
+        px, py = (lon - a["lon"]) * 60 * cl, (lat - a["lat"]) * 60
+        comp2 = bx * bx + by * by
+        t = 0.0 if comp2 == 0 else (px * bx + py * by) / comp2
+        tc = min(1.0, max(0.0, t))
+        afast = math.hypot(px - tc * bx, py - tc * by)     # distância do avião até a perna
+        # empate (no fixo, entre duas pernas): fica a perna seguinte
+        if melhor is None or afast <= melhor[0] + 0.05:
+            melhor = (afast, j)
+    j = melhor[1]
+    return j, distancia_nm(lat, lon, fixos[j]["lat"], fixos[j]["lon"])
+
+
+def corrigir_proximo_pelo_plano(d):
+    """Alguns aviões (ex.: Citation Longitude) informam ao GPS um próximo ponto que não é da rota
+    (ex.: "ATC."). Nesse caso, próximo fixo e distância até ele vêm do plano, pela posição."""
+    escolha = PLANO_ESCOLHA["tipo"]
+    if escolha == "pln" and PLANO_PLN.get("dados"):
+        fixos = PLANO_PLN["dados"].get("fixos") or []
+    elif plano["dados"]:
+        fixos = plano["dados"].get("fixos") or []
+    else:
+        return d
+    prox = (d.get("prox_id") or "").upper()
+    if prox and any((f.get("ident") or "").upper() == prox for f in fixos):
+        return d                                        # o GPS está seguindo a rota: confia nele
+    lat, lon = posicao_graus(d.get("lat"), d.get("lon"))
+    i, ate = proximo_fixo_por_posicao(fixos, lat, lon)
+    if i is not None:
+        d["prox_id_gps"] = d.get("prox_id")
+        d["prox_id"] = fixos[i].get("ident")
+        d["prox_dist"] = ate
+        d["prox_pelo_plano"] = True
+    return d
+
+
 def escolher_distancia(d):
     """Calcula a distância por coordenadas e escolhe a fonte usada."""
+    corrigir_proximo_pelo_plano(d)
     d["dist_coord"] = None
     if (DESTINO_LAT is not None and DESTINO_LON is not None
             and isinstance(d["lat"], (int, float)) and isinstance(d["lon"], (int, float))):
