@@ -294,7 +294,13 @@
                 <button data-tipo="destino" onclick="vMostrarTipo('destino')">Só o destino</button>
                 <button data-tipo="gps" onclick="vMostrarTipo('gps')">GPS do avião</button></div>
               <div id="vTipoCorpo" class="passo-corpo"></div>
-              <div class="passo-resumo" id="vResumo"></div></div>
+              <div class="passo-resumo" id="vResumo"></div>
+              <div style="margin-top:10px"><b>Parar no ponto</b> <span class="dica">(opcional: fixo da rota ou aeroporto)</span>
+                <div style="display:flex;gap:6px;margin-top:4px">
+                  <input id="vParada" placeholder="ex.: PORTA ou SBGR" style="flex:1;text-transform:uppercase" onkeydown="if(event.key==='Enter')vParada()">
+                  <button class="botao ac" onclick="vParada()">Definir</button>
+                  <button class="botao" onclick="$('vParada').value='';vParada()">Limpar</button></div>
+                <div class="dica" id="vParadaInfo"></div></div></div>
             <div class="cartao passo"><div class="passo-cab"><span class="passo-n">2</span><h3>Opções</h3></div>
               <label class="chave"><input type="checkbox" id="vAuto" onchange="vOpcao({taxa_manual: !this.checked})"><span></span>
                 <div><b>Acelerar automaticamente</b><div class="dica">O programa sobe e desce a taxa conforme a estabilidade</div></div></label>
@@ -1091,6 +1097,11 @@ async function vSimbrief() {
     await vEscolher({ tipo: "simbrief" });
   } catch (e) { aviso("Sem resposta do PC"); }
 }
+async function vParada() {
+  try { const j = await (await fetch("/api/ponto_parada", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ nome: $("vParada").value.trim() }) })).json();
+    aviso(j.mensagem); if (j.voo) { voo = j.voo; desenharVoo(); } } catch (e) { aviso("Sem resposta do PC"); }
+}
 async function vOpcao(corpo) {
   try { const j = await (await fetch("/api/opcoes", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(corpo) })).json(); voo = j.voo; desenharVoo(); } catch (e) { aviso("Sem resposta do PC"); }
@@ -1149,6 +1160,12 @@ function desenharVoo() {
     destino: voo.destino.icao ? `Destino ${voo.destino.icao} (linha reta)` : "Destino manual", gps: "GPS do avião" }[e.tipo];
   $("vResumo").innerHTML = `Plano deste voo: <b>${esc(r)}</b>`;
   $("vOk1").textContent = (e.tipo === "simbrief" && !voo.simbrief.carregado) ? "" : "✓ escolhido";
+  if (voo.parada) {
+    const pp = voo.parada;
+    if (document.activeElement !== $("vParada")) $("vParada").value = pp.nome || "";
+    $("vParadaInfo").textContent = pp.nome ? `Para a ${pp.nm} NM de ${pp.nome} (${pp.fonte}). A regra normal de chegada fica desligada.`
+      : "Sem ponto: para no sinal de rampa ou pela distância ao destino.";
+  }
   $("vAuto").checked = !voo.opcoes.taxa_manual; $("vColeta").checked = voo.opcoes.coleta;
   const al = [voo.opcoes.verificar_ap && "piloto automático", voo.opcoes.verificar_rota && "desvio da rota", voo.opcoes.verificar_stall && "stall"].filter(Boolean);
   $("vAlarmes").textContent = al.length ? "Alarmes ligados: " + al.join(", ") + "." : "Alarmes desligados.";
@@ -1643,7 +1660,7 @@ function desenhar(s) {
   if (s.manual) { play.textContent = "✋  TAXA MANUAL"; play.className = "play manual"; }
   else if (s.pausado) { play.textContent = "▶  ACELERAR"; play.className = "play acelerar"; }
   else { play.textContent = "❚❚  PAUSAR"; play.className = "play pausar"; }
-  $("destinoNome").textContent = s.destino ? "Destino " + s.destino : "Destino";
+  $("destinoNome").textContent = s.parada ? "Parada " + s.parada : (s.destino ? "Destino " + s.destino : "Destino");
   const caixa = $("distCaixa");
   if (num(s.dist)) { $("distValor").textContent = s.dist.toFixed(1) + " NM";
     caixa.className = "caixa" + (s.dist <= s.dist_menu ? " chegou" : (s.dist <= s.dist_menu * 1.5 ? " perto" : "")); }
