@@ -88,6 +88,19 @@ Taxa máxima por avião: Cessna 172 = 16x, A400M = 8x, demais = 8x
 (`TAXA_MAXIMA_POR_AVIAO`).
 
 
+## Abrir com dois cliques (sem VS Code)
+
+1. Uma vez só: dê dois cliques em `Criar atalho.bat`. Ele cria o atalho **FlightBag** na
+   Área de Trabalho.
+2. Daí em diante, abra pelo atalho (ou pelo `FlightBag.bat`). A interface abre no
+   navegador; deixe a janela preta aberta durante o voo. Se o programa já estiver aberto,
+   o atalho só mostra a interface de novo.
+3. Para encerrar, aperte Ctrl+C na janela preta (a simulação volta para 1x). Fechar no X
+   não dá tempo de voltar para 1x: antes, use **Parar e desconectar** na tela Voo.
+
+O `FlightBag.bat` procura o Python (`.venv`, `venv`, `py`, `python`) e instala o
+`SimConnect` se faltar. Se mudar a pasta de lugar, rode `Criar atalho.bat` de novo.
+
 ## Como usar (versão nova: preparar o voo e depois conectar)
 
 1. Rode `py piloto_auxiliar_msfs.py`. A interface abre no navegador do PC (endereço
