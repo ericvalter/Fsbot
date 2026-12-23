@@ -573,7 +573,7 @@
   <!-- ===== dock ===== -->
   <div class="dock">
     <button id="play" class="play aguarda" onclick="comando(estado && estado.manual ? 'taxa_manual' : 'play_pause')">…</button>
-    <div id="distCaixa" class="caixa"><div class="r" id="destinoNome">Destino</div><div class="v" id="distValor">--- NM</div></div>
+    <div id="distCaixa" class="caixa"><div class="r" id="destinoNome">Destino</div><div class="v" id="distValor">--- NM</div><div class="r" id="proxWp" title="Ponto para onde o avião está indo agora">Indo para ---</div></div>
     <button class="passo-taxa" id="taxaMenos" title="Diminuir a taxa (só na taxa manual)" onclick="comando('taxa_menos')" disabled>−</button>
     <button class="caixa taxa" id="taxaCaixa" title="Taxa automática ou manual" onclick="comando('taxa_manual')"><div class="r" id="taxaModo">Sim · auto</div><div class="v" id="taxaValor">--</div></button>
     <button class="passo-taxa" id="taxaMais" title="Aumentar a taxa (só na taxa manual)" onclick="comando('taxa_mais')" disabled>+</button>
@@ -1660,6 +1660,7 @@ function desenhar(s) {
   if (s.manual) { play.textContent = "✋  TAXA MANUAL"; play.className = "play manual"; }
   else if (s.pausado) { play.textContent = "▶  ACELERAR"; play.className = "play acelerar"; }
   else { play.textContent = "❚❚  PAUSAR"; play.className = "play pausar"; }
+  $("proxWp").textContent = "Indo para " + (s.wp_id ? s.wp_id + (num(s.wp_dist) ? " · " + s.wp_dist.toFixed(1) + " NM" : "") : "---");
   $("destinoNome").textContent = s.parada ? "Parada " + s.parada : (s.destino ? "Destino " + s.destino : "Destino");
   const caixa = $("distCaixa");
   if (num(s.dist)) { $("distValor").textContent = s.dist.toFixed(1) + " NM";
