@@ -463,7 +463,7 @@ def pontos_atingidos(d):
     perna = perna_mais_proxima(fixos, lat, lon)
     if perna is None:
         return None
-    j, afast, t = perna
+    j, afast, t = perna[:3]
     d["afastamento_rota"] = afast
     primeiro = next((i for i, f in enumerate(fixos) if f.get("lat") is not None), 0)
     segundo = next((i for i, f in enumerate(fixos) if f.get("lat") is not None and i > primeiro), j)
