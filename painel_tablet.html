@@ -1739,7 +1739,10 @@ function desenhar(s) {
   else if (s.pausado) { play.textContent = "▶  ACELERAR"; play.className = "play acelerar"; }
   else { play.textContent = "❚❚  PAUSAR"; play.className = "play pausar"; }
   if (voo && voo.parada) { voo.parada.modo = s.parada_modo || voo.parada.modo; desenharParada(voo.parada, s); }
-  $("proxWp").textContent = "Indo para " + (s.wp_id ? s.wp_id + (num(s.wp_dist) ? " · " + s.wp_dist.toFixed(1) + " NM" : "") : "---");
+  const pontosTxt = !num(s.pontos_atingidos) ? ""
+    : s.parada_modo === "pontos" && num(s.parada_qtd) ? `Pontos ${s.pontos_atingidos} de ${s.parada_qtd} até parar · `
+    : num(s.pontos_total) && s.pontos_total ? `Pontos ${s.pontos_atingidos}/${s.pontos_total} · ` : "";
+  $("proxWp").textContent = pontosTxt + "Indo para " + (s.wp_id ? s.wp_id + (num(s.wp_dist) ? " · " + s.wp_dist.toFixed(1) + " NM" : "") : "---");
   $("destinoNome").textContent = s.parada ? "Parada " + s.parada : (s.destino ? "Destino " + s.destino : "Destino");
   const caixa = $("distCaixa");
   if (num(s.dist)) { $("distValor").textContent = s.dist.toFixed(1) + " NM";

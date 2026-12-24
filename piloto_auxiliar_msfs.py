@@ -2091,6 +2091,7 @@ def estado_para_web(endereco):
                    f"{PONTO_PARADA['qtd']}º ponto ({PONTO_PARADA['fonte']})" if PONTO_PARADA["modo"] == "pontos"
                    else None),
         "parada_modo": PONTO_PARADA["modo"],
+        "parada_qtd": PONTO_PARADA["qtd"] or None,
         "pontos_atingidos": e.get("pontos_max") if PONTO_PARADA["modo"] == "pontos" else pontos_atingidos(d),
         "pontos_total": len(fixos_da_rota()),
         "destino": d.get("destino_id") or (dados_plano or {}).get("destino"),
