@@ -161,6 +161,9 @@
   .item .acao { color: var(--acento); font-weight: 700; text-align: right; }
   .item.feito { opacity: .5; } .item.feito .nome { text-decoration: line-through; }
   .item .marca { width: 26px; height: 26px; border-radius: 7px; border: 2px solid #4a5868; flex: none; display: flex; align-items: center; justify-content: center; }
+  .item.lendo { border-color: var(--acento); box-shadow: 0 0 0 1px var(--acento); }
+  .ckvoz { position: sticky; top: 0; z-index: 5; gap: 8px; padding: 6px 0; background: var(--tela); }
+  .ckvoz button { min-height: 56px; font-size: 18px; } .ckvoz button:first-child { flex: 1; }
   .item.feito .marca { background: var(--verde); border-color: var(--verde); }
 
   .vsd { width: 100%; height: 150px; display: block; }
@@ -492,10 +495,13 @@
       <!-- ===== CHECKLISTS ===== -->
       <section class="tela" id="t-checklists">
         <div class="cab"><h1>Checklists</h1><button class="botao" onclick="editarChecklist()" id="ckEditar">Editar</button>
-          <button class="botao" onclick="zerarChecklist()">Zerar</button></div>
+          <button class="botao" onclick="zerarChecklist()">Zerar</button>
+          <button class="botao ac" onclick="ckOuvir()" id="ckOuvir">Ouvir</button></div>
         <div class="corpo">
           <div class="abas-lista" id="ckModelo" style="margin-bottom:6px"></div>
           <div class="abas-lista" id="ckAbas"></div>
+          <div id="ckVoz" class="ckvoz" style="display:none"><button class="botao ac" onclick="ckFeito()">✓ Feito</button>
+            <button class="botao" onclick="ckFalarAtual()">Repetir</button></div>
           <div id="ckItens"></div>
           <div id="ckEdicao" style="display:none">
             <div class="dica" style="margin-bottom:6px">Uma linha por item, no formato <b>Item ... Ação</b>. Linhas começando com <b>#</b> criam uma nova lista.</div>
@@ -657,7 +663,7 @@ function abrir(nome) {
   if (nome === "mapa" || nome === "plano") colocarMapa(nome === "mapa" ? "slotMapa" : "slotPlano");
   if (nome === "plano") carregarPlano(false);
   if (nome === "clima") carregarClima();
-  if (nome === "checklists") desenharChecklist();
+  if (nome === "checklists") desenharChecklist(); else ckParar();
   if (nome === "calc" && estado && !$("dAtual").value) usarDadosAtuais();
   if (nome === "aeroportos") { desenharAtalhos(); if (!apAtual) buscarAeroporto(planoAtual ? planoAtual.destino : null, !planoAtual); }
   if (nome === "diario") carregarDiario();
@@ -1455,12 +1461,24 @@ Freio de estacionamento ... Acionado
 Combustível ... Verificado
 Aviônicos ... Desligados
 Rádios e plano de voo ... Ajustados
-# Antes da decolagem
-Controles ... Livres
+# Decolagem
+Plano de voo ... Feito no SimBrief
+Frequência do ILS (se tiver) ... Conferida e ajustada na aeronave
+Últimos checkpoints do plano ... Altitude e velocidade conferidas
+Altitude ... Ajustada
+FLC ... Ajustado
+Navegação ... Ajustada
+Aceleração da simulação ... 1x
+Pista e vento ... Conferidos
+Combustível ... Conferido
+Controles de voo ... Livres
 Flaps ... Decolagem
 Compensador ... Decolagem
+Altímetro ... QNH ajustado
+HDG ... Na proa da pista
 Transponder ... ALT
-Luzes ... Ligadas
+Luzes de pouso e strobe ... Ligadas
+Freio de estacionamento ... Solto
 # Subida
 Potência ... Subida
 Flaps ... Recolhidos
@@ -1474,10 +1492,20 @@ METAR do destino ... Obtido
 Altímetro ... QNH ajustado
 Briefing de aproximação ... Feito
 Aceleração da simulação ... 1x
-# Antes do pouso
-Mistura ... Rica
+# Pouso
+Aceleração da simulação ... 1x
+Pista, vento e METAR ... Conferidos
+Altímetro ... QNH do destino
+ILS ou aproximação no GPS ... Ajustados
+Mínimos e altitude de arremetida ... Conferidos
+Velocidade de aproximação ... Ajustada
+Mistura (motor a pistão) ... Rica
+Trem de pouso ... Embaixo e travado
 Flaps ... Pouso
-Luzes ... Ligadas
+Spoilers e autobrake (se tiver) ... Armados
+Luzes de pouso ... Ligadas
+Piloto automático ... Desligado antes do toque
+Estabilizado a 500 pés ... Se não, arremeter
 # Após o pouso
 Flaps ... Recolhidos
 Transponder ... Standby
@@ -1553,13 +1581,16 @@ Motores ... Cortados
 Beacon ... Desligado
 Baterias ... Desligadas`;
 const CHECK_MODELOS = { a400m: CHECK_A400M, geral: CHECK_PADRAO };
+/* as listas padrão mudaram: as marcas antigas (por posição) não valem mais */
+if (ler("ck_versao", "1") !== "2") { if (!ler("ck_texto", "")) guardar("ck_feitos", "{}"); guardar("ck_versao", "2"); }
+let ckLendo = false;                  /* leitura em voz alta ligada */
 let ckLista = 0, ckEditando = false, ckEscolha = ler("ck_escolha", "auto");
 function ckModelo() {                 /* qual lista usar: escolha do usuário ou pelo avião carregado */
   if (ckEscolha !== "auto") return ckEscolha;
   return estado && /A400/i.test(estado.aviao || "") ? "a400m" : "geral";
 }
 function ckChave(base) { const m = ckModelo(); return m === "geral" ? base : base + "_" + m; }   /* "geral" mantém o que já existia */
-function escolherChecklist(m) { ckEscolha = m; guardar("ck_escolha", m); ckLista = 0; if (ckEditando) editarChecklist(); desenharChecklist(); }
+function escolherChecklist(m) { ckParar(); ckEscolha = m; guardar("ck_escolha", m); ckLista = 0; if (ckEditando) editarChecklist(); desenharChecklist(); }
 function listasChecklist() {
   const listas = []; let atual = null;
   ler(ckChave("ck_texto"), CHECK_MODELOS[ckModelo()]).split("\n").forEach(l => {
@@ -1577,19 +1608,42 @@ function desenharChecklist() {
   $("ckModelo").innerHTML = [["auto", "Automático (" + (m === "a400m" ? "A400M" : "geral") + ")"], ["a400m", "A400M"], ["geral", "Geral"]]
     .map(([k, t]) => `<button class="${ckEscolha === k ? "ativa" : ""}" onclick="escolherChecklist('${k}')">${t}</button>`).join("");
   $("ckAbas").innerHTML = listas.map((l, i) => { const total = l.itens.length, ok = l.itens.filter((_, j) => f[i + ":" + j]).length;
-    return `<button class="${i === ckLista ? "ativa" : ""}" onclick="ckLista=${i};desenharChecklist()">${esc(l.nome)} ${ok === total && total ? "✓" : `${ok}/${total}`}</button>`; }).join("");
+    return `<button class="${i === ckLista ? "ativa" : ""}" onclick="ckAbrirLista(${i})">${esc(l.nome)} ${ok === total && total ? "✓" : `${ok}/${total}`}</button>`; }).join("");
   const lista = listas[ckLista] || { itens: [] };
-  $("ckItens").innerHTML = lista.itens.map((it, j) => `<div class="item ${f[ckLista + ":" + j] ? "feito" : ""}" onclick="marcar(${j})">
+  $("ckItens").innerHTML = lista.itens.map((it, j) => `<div class="item ${f[ckLista + ":" + j] ? "feito" : ""} ${ckLendo && j === ckAtual() ? "lendo" : ""}" onclick="marcar(${j})">
     <div style="display:flex;align-items:center;gap:12px"><div class="marca">${f[ckLista + ":" + j] ? "✓" : ""}</div><span class="nome">${esc(it.nome)}</span></div>
     <span class="acao">${esc(it.acao)}</span></div>`).join("");
+  $("ckVoz").style.display = ckLendo ? "flex" : "none"; $("ckOuvir").textContent = ckLendo ? "Parar" : "Ouvir";
 }
+/* leitura em voz alta: lê o primeiro item sem marca e só passa ao próximo quando ele é marcado */
+function ckAtual() { const l = listasChecklist()[ckLista], f = feitos(); return l ? l.itens.findIndex((_, j) => !f[ckLista + ":" + j]) : -1; }
+function ckFalar(texto) {
+  const siglas = { ILS: "I L S", FLC: "F L C", HDG: "proa", QNH: "Q N H", GPS: "G P S", ALT: "alt", "1x": "um xis" };
+  const u = new SpeechSynthesisUtterance(texto.replace(/\b(ILS|FLC|HDG|QNH|GPS|ALT|1x)\b/g, s => siglas[s]));
+  u.lang = "pt-BR"; const v = speechSynthesis.getVoices().find(v => /^pt[-_]BR/i.test(v.lang)); if (v) u.voice = v;
+  speechSynthesis.cancel(); speechSynthesis.speak(u);
+}
+function ckFalarAtual() { const l = listasChecklist()[ckLista], it = l && l.itens[ckAtual()]; if (it) ckFalar(it.nome + ". " + it.acao); }
+function ckOuvir() {
+  if (ckLendo) { ckParar(); return; }
+  if (!("speechSynthesis" in window)) { aviso("Este navegador não lê em voz alta"); return; }
+  if (ckAtual() < 0) { aviso("Lista completa. Toque em Zerar para recomeçar"); return; }
+  if (ckEditando) editarChecklist();
+  ckLendo = true; desenharChecklist(); ckFalarAtual();
+}
+function ckParar() { if (!ckLendo) return; ckLendo = false; speechSynthesis.cancel(); desenharChecklist(); }
+function ckFeito() { const j = ckAtual(); if (j >= 0) marcar(j); }
+function ckAbrirLista(i) { ckParar(); ckLista = i; desenharChecklist(); }
 function marcar(j) { const f = feitos(), k = ckLista + ":" + j; f[k] = !f[k]; guardar(ckChave("ck_feitos"), JSON.stringify(f));
   /* lista completa: passa sozinha para a próxima */
   const listas = listasChecklist(), l = listas[ckLista];
   if (f[k] && l && l.itens.every((_, i) => f[ckLista + ":" + i]) && ckLista < listas.length - 1) { ckLista++; aviso(l.nome + " ✓"); }
+  if (ckLendo) {
+    if (l.itens.every((_, i) => f[k.split(":")[0] + ":" + i])) { ckLendo = false; ckFalar(l.nome + ". Checklist completo."); } else ckFalarAtual();
+  }
   desenharChecklist(); }
-function zerarChecklist() { guardar(ckChave("ck_feitos"), "{}"); ckLista = 0; desenharChecklist(); }
-function editarChecklist() { ckEditando = !ckEditando; $("ckEdicao").style.display = ckEditando ? "block" : "none";
+function zerarChecklist() { ckParar(); guardar(ckChave("ck_feitos"), "{}"); ckLista = 0; desenharChecklist(); }
+function editarChecklist() { ckParar(); ckEditando = !ckEditando; $("ckEdicao").style.display = ckEditando ? "block" : "none";
   $("ckItens").style.display = ckEditando ? "none" : "block"; $("ckEditar").textContent = ckEditando ? "Fechar" : "Editar";
   if (ckEditando) $("ckTexto").value = ler(ckChave("ck_texto"), CHECK_MODELOS[ckModelo()]); }
 function salvarChecklist() { guardar(ckChave("ck_texto"), $("ckTexto").value); guardar(ckChave("ck_feitos"), "{}"); editarChecklist(); desenharChecklist(); aviso("Checklist salvo"); }
