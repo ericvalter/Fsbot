@@ -299,6 +299,8 @@
             <div class="cartao passo"><div class="passo-cab"><span class="passo-n">2</span><h3>Opções</h3></div>
               <label class="chave"><input type="checkbox" id="vAuto" onchange="vOpcao({taxa_manual: !this.checked})"><span></span>
                 <div><b>Acelerar automaticamente</b><div class="dica">O programa sobe e desce a taxa conforme a estabilidade</div></div></label>
+              <label class="chave"><input type="checkbox" id="vDesvio" onchange="vOpcao({desacelerar_desvio: this.checked})"><span></span>
+                <div><b>Desacelerar por desvio de rota</b><div class="dica">Fora da rota, reduz a taxa e pausa o MSFS se continuar (o alarme não muda)</div></div></label>
               <label class="chave"><input type="checkbox" id="vColeta" onchange="vOpcao({coleta: this.checked})"><span></span>
                 <div><b>Informações para o tablet</b><div class="dica">Clima, combustível, rádios, potência…</div></div></label>
               <div class="dica" style="margin-top:6px" id="vAlarmes"></div>
@@ -1216,7 +1218,7 @@ function desenharVoo() {
   $("vResumo").innerHTML = `Plano deste voo: <b>${esc(r)}</b>`;
   $("vOk1").textContent = (e.tipo === "simbrief" && !voo.simbrief.carregado) ? "" : "✓ escolhido";
   desenharParada(voo.parada, estado);
-  $("vAuto").checked = !voo.opcoes.taxa_manual; $("vColeta").checked = voo.opcoes.coleta;
+  $("vAuto").checked = !voo.opcoes.taxa_manual; $("vColeta").checked = voo.opcoes.coleta; $("vDesvio").checked = !!voo.opcoes.desacelerar_desvio;
   const al = [voo.opcoes.verificar_ap && "piloto automático", voo.opcoes.verificar_rota && "desvio da rota", voo.opcoes.verificar_stall && "stall"].filter(Boolean);
   $("vAlarmes").textContent = al.length ? "Alarmes ligados: " + al.join(", ") + "." : "Alarmes desligados.";
   $("vEndereco").textContent = voo.endereco ? "Tablet: " + voo.endereco : "";

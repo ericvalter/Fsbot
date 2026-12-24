@@ -354,36 +354,20 @@ def perna_mais_proxima(fixos, lat, lon):
         t = 0.0 if comp2 == 0 else (px * bx + py * by) / comp2
         tc = min(1.0, max(0.0, t))
         afast = math.hypot(px - tc * bx, py - tc * by)
+        lado = 1 if (bx * py - by * px) < 0 else -1          # + = avião à direita da perna
         if melhor is None or afast <= melhor[1] + 0.05:     # empate no fixo: fica a perna seguinte
-            melhor = (j, afast, t)
+            melhor = (j, afast, t, lado * afast)
     return melhor
 
 
 def proximo_fixo_por_posicao(fixos, lat, lon):
-    """Próximo fixo do plano pela posição do avião, sem depender do GPS.
-    Acha a perna (fixo i-1 -> fixo i) mais perto do avião, projetando a posição sobre cada
-    perna (plano local em NM). O próximo fixo é o fim dessa perna.
-    Devolve (índice, distância até ele em NM) ou (None, None)."""
-    if not fixos or not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
-        return None, None
-    pts = [(i, f) for i, f in enumerate(fixos) if f.get("lat") is not None and f.get("lon") is not None]
-    if len(pts) < 2:
-        return None, None
-    melhor = None
-    for (_, a), (j, b) in zip(pts, pts[1:]):
-        cl = math.cos(math.radians((a["lat"] + b["lat"] + 2 * lat) / 4))
-        ax, ay = 0.0, 0.0
-        bx, by = (b["lon"] - a["lon"]) * 60 * cl, (b["lat"] - a["lat"]) * 60
-        px, py = (lon - a["lon"]) * 60 * cl, (lat - a["lat"]) * 60
-        comp2 = bx * bx + by * by
-        t = 0.0 if comp2 == 0 else (px * bx + py * by) / comp2
-        tc = min(1.0, max(0.0, t))
-        afast = math.hypot(px - tc * bx, py - tc * by)     # distância do avião até a perna
-        # empate (no fixo, entre duas pernas): fica a perna seguinte
-        if melhor is None or afast <= melhor[0] + 0.05:
-            melhor = (afast, j)
-    j = melhor[1]
-    return j, distancia_nm(lat, lon, fixos[j]["lat"], fixos[j]["lon"])
+    """Próximo fixo do plano pela posição: o fim da perna mais perto do avião.
+    Devolve (índice, distância até ele em NM, desvio lateral com sinal) ou (None, None, None)."""
+    perna = perna_mais_proxima(fixos, lat, lon)
+    if perna is None:
+        return None, None, None
+    j = perna[0]
+    return j, distancia_nm(lat, lon, fixos[j]["lat"], fixos[j]["lon"]), perna[3]
 
 
 def corrigir_proximo_pelo_plano(d):
@@ -400,8 +384,10 @@ def corrigir_proximo_pelo_plano(d):
     if prox and any((f.get("ident") or "").upper() == prox for f in fixos):
         return d                                        # o GPS está seguindo a rota: confia nele
     lat, lon = posicao_graus(d.get("lat"), d.get("lon"))
-    i, ate = proximo_fixo_por_posicao(fixos, lat, lon)
+    i, ate, xtk = proximo_fixo_por_posicao(fixos, lat, lon)
     if i is not None:
+        # o desvio lateral do GPS mistura o ponto dele com a distância deste: usa o do plano
+        d["xtk_plano"] = xtk
         d["prox_id_gps"] = d.get("prox_id")
         d["prox_id"] = fixos[i].get("ident")
         d["prox_dist"] = ate
@@ -1423,6 +1409,8 @@ def limite_por_desvio(xtk):
 
 def desvio_lateral(d):
     """Distância (NM) do avião até a linha da perna atual: + = à direita da rota."""
+    if d.get("xtk_plano") is not None:              # próximo ponto veio do plano: desvio da perna do plano
+        return d["xtk_plano"]
     dist, brg, crs = d.get("prox_dist"), d.get("brg"), d.get("crs")
     if not all(isinstance(v, (int, float)) for v in (dist, brg, crs)):
         return None
@@ -2346,7 +2334,7 @@ def iniciar_servidor_web():
                 self.responder(500, {"erro": str(ex)})
 
         def do_POST(self):
-            global SIMBRIEF_USUARIO, AISWEB_CHAVE, AISWEB_SENHA, CARTO_CHAVE
+            global SIMBRIEF_USUARIO, AISWEB_CHAVE, AISWEB_SENHA, CARTO_CHAVE, REDUZIR_POR_DESVIO, DESVIO_PAUSAR
             try:
                 tamanho = int(self.headers.get("Content-Length") or 0)
                 corpo = json.loads(self.rfile.read(tamanho) or b"{}")
@@ -2404,6 +2392,13 @@ def iniciar_servidor_web():
                         PEDIDOS["alternar_manual"] = True       # o laço registra e ajusta o estado
                     else:
                         TAXA_MANUAL["sim"] = bool(corpo["taxa_manual"])
+                if "desacelerar_desvio" in corpo:
+                    # um botão só: desliga a redução da taxa pelo desvio e a pausa do MSFS por desvio
+                    # (o alarme sonoro de desvio continua, se estiver ligado)
+                    REDUZIR_POR_DESVIO = DESVIO_PAUSAR = bool(corpo["desacelerar_desvio"])
+                    registrar("Desaceleração por desvio de rota " +
+                              ("LIGADA." if REDUZIR_POR_DESVIO else "DESLIGADA (o alarme continua)."),
+                              VERDE if REDUZIR_POR_DESVIO else AMARELO)
                 if "coleta" in corpo:
                     ligar_coleta() if corpo["coleta"] else desligar_coleta()
                 try:
@@ -3367,7 +3362,8 @@ def resumo_voo():
         "base_pronta": BASE.pronta,
         "opcoes": {"taxa_manual": TAXA_MANUAL["sim"], "coleta": bool(USAR_WEB),
                    "verificar_ap": VERIFICAR_AP, "verificar_rota": VERIFICAR_ROTA,
-                   "verificar_stall": VERIFICAR_STALL},
+                   "verificar_stall": VERIFICAR_STALL,
+                   "desacelerar_desvio": bool(REDUZIR_POR_DESVIO or DESVIO_PAUSAR)},
         "endereco": ULTIMO.get("endereco_web"),
     }
 
