@@ -383,8 +383,12 @@ def corrigir_proximo_pelo_plano(d):
     prox = (d.get("prox_id") or "").upper()
     if prox and any((f.get("ident") or "").upper() == prox for f in fixos):
         return d                                        # o GPS está seguindo a rota: confia nele
+    if re.fullmatch(r"[A-Z0-9]{2,7}", prox):
+        return d        # nome válido fora do plano (ex.: fixo da aproximação): confia no GPS
     lat, lon = posicao_graus(d.get("lat"), d.get("lon"))
     i, ate, xtk = proximo_fixo_por_posicao(fixos, lat, lon)
+    if i is not None and xtk is not None and abs(xtk) > PONTOS_ROTA_LONGE_NM:
+        return d        # avião longe da rota do plano (plano de outro voo?): não mistura, fica o GPS
     if i is not None:
         # o desvio lateral do GPS mistura o ponto dele com a distância deste: usa o do plano
         d["xtk_plano"] = xtk
