@@ -295,12 +295,7 @@
                 <button data-tipo="gps" onclick="vMostrarTipo('gps')">GPS do avião</button></div>
               <div id="vTipoCorpo" class="passo-corpo"></div>
               <div class="passo-resumo" id="vResumo"></div>
-              <div style="margin-top:10px"><b>Parar no ponto</b> <span class="dica">(opcional: fixo da rota ou aeroporto)</span>
-                <div style="display:flex;gap:6px;margin-top:4px">
-                  <input id="vParada" placeholder="ex.: PORTA ou SBGR" style="flex:1;text-transform:uppercase" onkeydown="if(event.key==='Enter')vParada()">
-                  <button class="botao ac" onclick="vParada()">Definir</button>
-                  <button class="botao" onclick="$('vParada').value='';vParada()">Limpar</button></div>
-                <div class="dica" id="vParadaInfo"></div></div></div>
+              <div style="margin-top:10px" class="parada-caixa" data-p="v"></div></div>
             <div class="cartao passo"><div class="passo-cab"><span class="passo-n">2</span><h3>Opções</h3></div>
               <label class="chave"><input type="checkbox" id="vAuto" onchange="vOpcao({taxa_manual: !this.checked})"><span></span>
                 <div><b>Acelerar automaticamente</b><div class="dica">O programa sobe e desce a taxa conforme a estabilidade</div></div></label>
@@ -371,11 +366,7 @@
         </div>
         <div class="dividido" id="dividido">
           <div class="lista" id="planoLista"><div class="erro" id="planoErro"></div>
-            <div class="cartao" style="margin:6px 0;padding:8px 12px"><b>Parar no ponto</b> <span class="dica" id="rParadaInfo">(fixo da rota ou aeroporto)</span>
-              <div style="display:flex;gap:6px;margin-top:4px">
-                <input id="rParada" placeholder="ex.: CABER ou KXTA" style="flex:1;text-transform:uppercase" onkeydown="if(event.key==='Enter')vParada('rParada')">
-                <button class="botao ac" onclick="vParada('rParada')">Definir</button>
-                <button class="botao" onclick="$('rParada').value='';vParada('rParada')">Limpar</button></div></div>
+            <div class="cartao parada-caixa" data-p="r" style="margin:6px 0;padding:8px 12px"></div>
             <div id="planoConteudo"></div></div>
           <div class="divisor"><button onclick="modoDivisao('so-lista')">só rota</button><button onclick="modoDivisao('')">rota + mapa</button><button onclick="modoDivisao('so-mapa')">só mapa</button></div>
           <div class="slot" id="slotPlano"></div>
@@ -941,7 +932,7 @@ function htmlPln(g) {
       if (num(s.gs) && s.gs > 30) ete = dist / s.gs * 3600;
     }
     const cls = idx === null ? "" : (k < idx ? "passado" : (k === idx ? "proximo" : ""));
-    return `<div class="fixo ${cls}"><span class="id"><span class="tri"></span>${esc(f.ident)}</span>
+    return `<div class="fixo ${cls}"><span class="id"><span class="tri"></span><span class="dica" style="min-width:1.8em">${k + 1}</span>${esc(f.ident)}</span>
       <span>${mmss(ete)}</span><span class="alt">${fmt(f.alt, 0)}</span><span>${fmt(f.rumo, 0, "°")}</span>
       <span>${fmt(f.perna_nm, 0)}</span><span>${fmt(dist ?? f.restante_nm, 0)}</span></div>`;
   }).join("");
@@ -968,7 +959,7 @@ function linhaFixo(f, idx, s) {
   let ete = null;
   if (s && num(s.dist) && num(s.gs) && s.gs > 30 && num(f.restante_nm) && (idx === null || f.i >= idx))
     ete = Math.max(0, (s.dist - f.restante_nm) / s.gs * 3600);
-  return `<div class="fixo ${cls}"><span class="id"><span class="tri"></span>${esc(f.ident)}</span>
+  return `<div class="fixo ${cls}"><span class="id"><span class="tri"></span><span class="dica" style="min-width:1.8em">${num(f.i) ? f.i + 1 : ""}</span>${esc(f.ident)}</span>
     <span>${mmss(ete)}</span><span class="alt">${fmt(f.alt, 0)}</span><span>${fmt(f.rumo, 0, "°")}</span>
     <span>${fmt(f.perna_nm, 0)}</span><span>${fmt(f.restante_nm, 0)}</span></div>`;
 }
@@ -1104,10 +1095,62 @@ async function vSimbrief() {
     await vEscolher({ tipo: "simbrief" });
   } catch (e) { aviso("Sem resposta do PC"); }
 }
-async function vParada(campo = "vParada") {
-  try { const j = await (await fetch("/api/ponto_parada", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ nome: $(campo).value.trim() }) })).json();
+/* ===== modo de parada (telas Voo e Rota) ===== */
+const MODOS_PARADA = [["auto", "Rampa / distância"], ["ponto", "Ponto"], ["pontos", "Nº de pontos"]];
+let paradaAba = null;                 /* aba mostrada (pode ser diferente do modo ativo até aplicar) */
+function montarParada() {
+  document.querySelectorAll(".parada-caixa").forEach(c => {
+    const p = c.dataset.p;
+    c.innerHTML = `<b>Parada da simulação</b> <span class="dica" id="${p}ParadaAtivo"></span>
+      <div class="abas-lista" style="margin:6px 0">${MODOS_PARADA.map(([m, t]) =>
+        `<button data-modo="${m}" onclick="paradaMostrar('${m}')">${t}</button>`).join("")}</div>
+      <div data-campo="auto"><div class="dica" id="${p}ParadaAutoTxt"></div>
+        <button class="botao ac" style="margin-top:4px" onclick="paradaAplicar('${p}','auto')">Usar este modo</button></div>
+      <div data-campo="ponto" style="display:flex;gap:6px">
+        <input id="${p}ParadaNome" placeholder="fixo da rota ou aeroporto (ex.: CABER)" style="flex:1;text-transform:uppercase" onkeydown="if(event.key==='Enter')paradaAplicar('${p}','ponto')">
+        <button class="botao ac" onclick="paradaAplicar('${p}','ponto')">Definir</button></div>
+      <div data-campo="pontos" style="display:flex;gap:6px;align-items:center">
+        <input id="${p}ParadaQtd" type="number" min="1" step="1" placeholder="quantos" style="width:90px" onkeydown="if(event.key==='Enter')paradaAplicar('${p}','pontos')">
+        <span class="dica" id="${p}ParadaTotal" style="flex:1"></span>
+        <button class="botao ac" onclick="paradaAplicar('${p}','pontos')">Definir</button></div>
+      <div class="dica" id="${p}ParadaInfo" style="margin-top:4px"></div>`;
+  });
+}
+function paradaMostrar(m) {
+  paradaAba = m;
+  document.querySelectorAll(".parada-caixa").forEach(c => {
+    c.querySelectorAll("[data-modo]").forEach(b => b.classList.toggle("ativa", b.dataset.modo === m));
+    c.querySelectorAll("[data-campo]").forEach(x => x.style.display = x.dataset.campo === m ? (m === "auto" ? "block" : "flex") : "none");
+  });
+}
+async function paradaAplicar(p, modo) {
+  const corpo = { modo };
+  if (modo === "ponto") corpo.nome = $(p + "ParadaNome").value.trim();
+  if (modo === "pontos") corpo.qtd = $(p + "ParadaQtd").value;
+  try { const j = await (await fetch("/api/parada", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(corpo) })).json();
     aviso(j.mensagem); if (j.voo) { voo = j.voo; desenharVoo(); } } catch (e) { aviso("Sem resposta do PC"); }
+}
+montarParada();
+/* atualiza as duas caixas: pp = voo.parada (configuração), s = estado ao vivo (opcional) */
+function desenharParada(pp, s) {
+  if (!pp) return;
+  if (paradaAba === null) paradaMostrar(pp.modo);
+  const ativo = { auto: "Rampa / distância", ponto: "Ponto " + (pp.nome || ""), pontos: (pp.qtd || "?") + " pontos" }[pp.modo];
+  const autoTxt = pp.rampa ? `Para quando o sinal de rampa chegar (a menos de 50 NM do destino) ou, sem sinal, a ${pp.reserva} NM do destino.`
+    : `Para a ${pp.dist_menu} NM do destino.`;
+  const ating = s && num(s.pontos_atingidos) ? s.pontos_atingidos : null;
+  ["v", "r"].forEach(p => {
+    if (!$(p + "ParadaAtivo")) return;
+    $(p + "ParadaAtivo").textContent = "· ativo: " + ativo;
+    $(p + "ParadaAutoTxt").textContent = autoTxt;
+    if (document.activeElement !== $(p + "ParadaNome") && pp.modo === "ponto") $(p + "ParadaNome").value = pp.nome || "";
+    if (document.activeElement !== $(p + "ParadaQtd") && pp.modo === "pontos") $(p + "ParadaQtd").value = pp.qtd || "";
+    $(p + "ParadaTotal").textContent = pp.total ? `de ${pp.total} pontos da rota` + (ating !== null ? ` · atingidos: ${ating}` : "") : "carregue o plano";
+    $(p + "ParadaInfo").textContent = pp.modo === "ponto" ? `Para a ${pp.nm} NM de ${pp.nome} (${pp.fonte}), ou logo depois de passar por ele.`
+      : pp.modo === "pontos" ? `Para ao atingir ${pp.qtd} pontos da rota (o último é ${pp.fonte})` + (ating !== null ? `. Atingidos até agora: ${ating}.` : ".")
+      : "";
+  });
 }
 async function vOpcao(corpo) {
   try { const j = await (await fetch("/api/opcoes", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -1172,12 +1215,7 @@ function desenharVoo() {
     destino: voo.destino.icao ? `Destino ${voo.destino.icao} (linha reta)` : "Destino manual", gps: "GPS do avião" }[e.tipo];
   $("vResumo").innerHTML = `Plano deste voo: <b>${esc(r)}</b>`;
   $("vOk1").textContent = (e.tipo === "simbrief" && !voo.simbrief.carregado) ? "" : "✓ escolhido";
-  if (voo.parada) {
-    const pp = voo.parada;
-    if (document.activeElement !== $("vParada")) $("vParada").value = pp.nome || "";
-    $("vParadaInfo").textContent = pp.nome ? `Para a ${pp.nm} NM de ${pp.nome} (${pp.fonte}). A regra normal de chegada fica desligada.`
-      : "Sem ponto: para no sinal de rampa ou pela distância ao destino.";
-  }
+  desenharParada(voo.parada, estado);
   $("vAuto").checked = !voo.opcoes.taxa_manual; $("vColeta").checked = voo.opcoes.coleta;
   const al = [voo.opcoes.verificar_ap && "piloto automático", voo.opcoes.verificar_rota && "desvio da rota", voo.opcoes.verificar_stall && "stall"].filter(Boolean);
   $("vAlarmes").textContent = al.length ? "Alarmes ligados: " + al.join(", ") + "." : "Alarmes desligados.";
@@ -1700,9 +1738,7 @@ function desenhar(s) {
   if (s.manual) { play.textContent = "✋  TAXA MANUAL"; play.className = "play manual"; }
   else if (s.pausado) { play.textContent = "▶  ACELERAR"; play.className = "play acelerar"; }
   else { play.textContent = "❚❚  PAUSAR"; play.className = "play pausar"; }
-  if (document.activeElement !== $("rParada") && $("rParada").dataset.visto !== String(s.parada || "")) {
-    $("rParada").value = s.parada || ""; $("rParada").dataset.visto = String(s.parada || ""); }
-  $("rParadaInfo").textContent = s.parada ? `(parando a ${s.dist_menu} NM de ${s.parada})` : "(fixo da rota ou aeroporto; vazio = regra normal)";
+  if (voo && voo.parada) { voo.parada.modo = s.parada_modo || voo.parada.modo; desenharParada(voo.parada, s); }
   $("proxWp").textContent = "Indo para " + (s.wp_id ? s.wp_id + (num(s.wp_dist) ? " · " + s.wp_dist.toFixed(1) + " NM" : "") : "---");
   $("destinoNome").textContent = s.parada ? "Parada " + s.parada : (s.destino ? "Destino " + s.destino : "Destino");
   const caixa = $("distCaixa");

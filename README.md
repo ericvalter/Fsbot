@@ -9,6 +9,7 @@ Script em Python que se conecta ao MSFS (2020/2024) pelo SimConnect e:
 - **Mantém o HDG no curso da rota** (para voar com o AP em modo HDG): HDG = CRS +
   interceptação − deriva do vento, girando o knob de HDG (`HEADING_BUG_INC/DEC`).
 - **Reduz a taxa perto de cada waypoint** para a curva acontecer na hora certa.
+- **Modos de parada:** em "Parada da simulação" (telas *Voo* e *Rota*) escolha **Rampa / distância** (padrão), **Ponto** (pelo nome) ou **Nº de pontos** (para depois de o avião atingir N pontos da rota; a lista da Rota mostra o número de cada ponto).
 - **Parar num ponto escolhido:** na tela *Voo*, em "Parar no ponto", digite um fixo da rota ou um aeroporto (ex.: `PORTA` ou `SBGR`). O programa para a 1 NM dele, ou logo depois de passar por ele, e ignora a regra abaixo.
 - **Quando chega o sinal de rampa** (glideslope do ILS ou glidepath do GPS, o *vertical path*), a menos de 50 NM do destino, desce para 1x, traz o simulador para a frente e aperta ESC. Se o sinal não vier, faz o mesmo a 10 NM do destino. Desligando "Parar quando o sinal de rampa chegar" na janela de ajustes, volta a parar a 30 NM.
 - **ESC do jogador** desce para 1x e para a aceleração.

@@ -425,7 +425,62 @@ def escolher_distancia(d):
 
 
 # Ponto de parada escolhido pelo jogador (fixo da rota ou aeroporto). Vale só nesta execução.
-PONTO_PARADA = {"nome": "", "lat": None, "lon": None, "fonte": "", "versao": 0}
+# modo: "auto" = sinal de rampa / distância ao destino; "ponto" = perto do ponto "nome";
+#       "pontos" = depois de o avião atingir "qtd" pontos da rota
+PONTO_PARADA = {"modo": "auto", "nome": "", "lat": None, "lon": None, "fonte": "", "qtd": 0, "versao": 0}
+MODOS_PARADA = {"auto": "sinal de rampa ou distância ao destino", "ponto": "perto de um ponto",
+                "pontos": "depois de N pontos da rota"}
+
+
+def fixos_da_rota():
+    """Fixos do plano em uso (SimBrief, ou o .PLN se foi o escolhido)."""
+    if PLANO_ESCOLHA["tipo"] == "pln" and PLANO_PLN.get("dados"):
+        return PLANO_PLN["dados"].get("fixos") or []
+    if plano["dados"]:
+        return plano["dados"].get("fixos") or []
+    return []
+
+
+def pontos_atingidos(d):
+    """Quantos pontos da rota o avião já atingiu (os que ficam antes do próximo fixo)."""
+    prox = (d.get("prox_id") or "").upper()
+    fixos = fixos_da_rota()
+    if not prox or not fixos:
+        return None
+    if fixos is ((plano["dados"] or {}).get("fixos")):
+        i = indice_proximo_fixo(prox)
+        if i is not None:
+            return i
+    for i, f in enumerate(fixos):
+        if (f.get("ident") or "").upper() == prox:
+            return i
+    return None
+
+
+def definir_parada(modo, nome=None, qtd=None):
+    """Troca o modo de parada. Devolve (ok, mensagem)."""
+    if modo not in MODOS_PARADA:
+        return False, "Modo de parada desconhecido."
+    if modo == "ponto":
+        return definir_ponto_parada(nome)
+    if modo == "pontos":
+        try:
+            qtd = int(qtd)
+        except (TypeError, ValueError):
+            return False, "Informe quantos pontos da rota."
+        fixos = fixos_da_rota()
+        if not fixos:
+            return False, "Carregue o plano (SimBrief ou .PLN) para parar por quantidade de pontos."
+        if not 1 <= qtd <= len(fixos):
+            return False, f"A rota tem {len(fixos)} pontos: escolha de 1 a {len(fixos)}."
+        alvo = fixos[qtd - 1]
+        PONTO_PARADA.update(modo="pontos", qtd=qtd, nome="", lat=alvo.get("lat"), lon=alvo.get("lon"),
+                            fonte=alvo.get("ident") or "", versao=PONTO_PARADA["versao"] + 1)
+        return True, f"Vai parar ao atingir {qtd} pontos da rota (o último é {alvo.get('ident') or '?'})."
+    PONTO_PARADA.update(modo="auto", nome="", lat=None, lon=None, fonte="", qtd=0,
+                        versao=PONTO_PARADA["versao"] + 1)
+    return True, ("Parada pelo sinal de rampa ou pela distância ao destino." if CHEGADA_POR_RAMPA
+                  else f"Parada a {DISTANCIA_MENU_NM:g} NM do destino.")
 
 
 def achar_ponto(nome):
@@ -450,8 +505,7 @@ def definir_ponto_parada(nome):
     """Escolhe (ou limpa, com nome vazio) o ponto de parada. Devolve (ok, mensagem)."""
     nome = re.sub(r"[^A-Z0-9]", "", (nome or "").upper())
     if not nome:
-        PONTO_PARADA.update(nome="", lat=None, lon=None, fonte="", versao=PONTO_PARADA["versao"] + 1)
-        return True, "Ponto de parada removido: vale a regra normal de chegada."
+        return definir_parada("auto")
     p = achar_ponto(nome)
     if p is None and not BASE.pronta:
         garantir_bases()
@@ -463,13 +517,13 @@ def definir_ponto_parada(nome):
     if p is None:
         return False, (f"Não achei o ponto {nome} no plano do SimBrief, no .PLN nem nos aeroportos. "
                        "Confira o nome como aparece na rota.")
-    PONTO_PARADA.update(p, versao=PONTO_PARADA["versao"] + 1)
+    PONTO_PARADA.update(p, modo="ponto", qtd=0, versao=PONTO_PARADA["versao"] + 1)
     return True, f"Vai parar a {PONTO_PARADA_NM:g} NM de {nome} ({p['fonte']})."
 
 
 def distancia_ponto_parada(d):
-    """Distância até o ponto de parada: em linha reta da posição do avião até ele."""
-    if not PONTO_PARADA["nome"]:
+    """Distância até o ponto de parada (ou o último dos N pontos): em linha reta."""
+    if PONTO_PARADA["modo"] == "auto" or PONTO_PARADA["lat"] is None:
         return None
     lat, lon = posicao_graus(d.get("lat"), d.get("lon"))
     if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
@@ -2028,11 +2082,17 @@ def estado_para_web(endereco):
         "lim": {"bank_ok": VAR_BANK_OK, "bank_ruim": VAR_BANK_RUIM,
                 "pitch_ok": VAR_PITCH_OK, "pitch_ruim": VAR_PITCH_RUIM,
                 "vs_ok": VAR_VS_OK, "vs_ruim": VAR_VS_RUIM},
-        "dist": d.get("dist_parada") if PONTO_PARADA["nome"] else d.get("dist_destino"),
-        "fonte_dist": "ponto de parada" if PONTO_PARADA["nome"] else d.get("fonte_dist"),
-        "dist_menu": (PONTO_PARADA_NM if PONTO_PARADA["nome"] else
+        "dist": d.get("dist_parada") if PONTO_PARADA["modo"] != "auto" else d.get("dist_destino"),
+        "fonte_dist": "ponto de parada" if PONTO_PARADA["modo"] != "auto" else d.get("fonte_dist"),
+        "dist_menu": (PONTO_PARADA_NM if PONTO_PARADA["modo"] == "ponto" else
+                      0 if PONTO_PARADA["modo"] == "pontos" else
                       DISTANCIA_RESERVA_NM if CHEGADA_POR_RAMPA else DISTANCIA_MENU_NM),
-        "parada": PONTO_PARADA["nome"] or None,
+        "parada": (PONTO_PARADA["nome"] if PONTO_PARADA["modo"] == "ponto" else
+                   f"{PONTO_PARADA['qtd']}º ponto ({PONTO_PARADA['fonte']})" if PONTO_PARADA["modo"] == "pontos"
+                   else None),
+        "parada_modo": PONTO_PARADA["modo"],
+        "pontos_atingidos": e.get("pontos_max") if PONTO_PARADA["modo"] == "pontos" else pontos_atingidos(d),
+        "pontos_total": len(fixos_da_rota()),
         "destino": d.get("destino_id") or (dados_plano or {}).get("destino"),
         "hdg": d.get("hdg"), "alvo": det[3] if det else None, "crs": d.get("crs"),
         "fonte": d.get("fonte"), "proa": d.get("proa"), "trilha": d.get("trilha"),
@@ -2291,8 +2351,11 @@ def iniciar_servidor_web():
                                      "mensagem": "Ajustes salvos" if not erros else
                                      "Fora do permitido, não salvei: "
                                      + "; ".join(rotulos.get(n, n) for n in erros)})
-            elif self.path == "/api/ponto_parada":
-                ok, msg = definir_ponto_parada(corpo.get("nome"))
+            elif self.path in ("/api/ponto_parada", "/api/parada"):
+                if self.path == "/api/parada":
+                    ok, msg = definir_parada(corpo.get("modo"), corpo.get("nome"), corpo.get("qtd"))
+                else:
+                    ok, msg = definir_ponto_parada(corpo.get("nome"))
                 if ok:
                     registrar(msg, VERDE)
                 avisar_mudanca()
@@ -2806,8 +2869,16 @@ def main():
                 e["parada_versao"] = PONTO_PARADA["versao"]
                 e["chegada_feita"] = False
                 e["parada_menor"] = None
+                e["pontos_max"] = None
             dp = d.get("dist_parada")
-            if not e["chegada_feita"] and not d["chao"] and PONTO_PARADA["nome"]:
+            if PONTO_PARADA["modo"] == "pontos":
+                n = pontos_atingidos(d)
+                if n is not None:
+                    e["pontos_max"] = max(e.get("pontos_max") or 0, n)   # não volta atrás
+            if not e["chegada_feita"] and not d["chao"] and PONTO_PARADA["modo"] == "pontos":
+                if (e.get("pontos_max") or 0) >= PONTO_PARADA["qtd"]:
+                    motivo_chegada = f"{PONTO_PARADA['qtd']} pontos da rota atingidos"
+            elif not e["chegada_feita"] and not d["chao"] and PONTO_PARADA["modo"] == "ponto":
                 # ponto escolhido: para perto dele, ou se passou por ele (a distância voltou a crescer)
                 if dp is not None:
                     menor = e.get("parada_menor")
@@ -3250,8 +3321,11 @@ def resumo_voo():
                 "origem": pln.get("origem"), "destino": pln.get("destino"),
                 "distancia_nm": pln.get("distancia_nm")},
         "destino": {"icao": DESTINO_MANUAL or None, "lat": DESTINO_LAT, "lon": DESTINO_LON},
-        "parada": {"nome": PONTO_PARADA["nome"] or None, "fonte": PONTO_PARADA["fonte"] or None,
-                   "nm": PONTO_PARADA_NM},
+        "parada": {"modo": PONTO_PARADA["modo"], "nome": PONTO_PARADA["nome"] or None,
+                   "fonte": PONTO_PARADA["fonte"] or None, "nm": PONTO_PARADA_NM,
+                   "qtd": PONTO_PARADA["qtd"] or None, "total": len(fixos_da_rota()),
+                   "rampa": CHEGADA_POR_RAMPA, "dist_menu": DISTANCIA_MENU_NM,
+                   "reserva": DISTANCIA_RESERVA_NM},
         "base_pronta": BASE.pronta,
         "opcoes": {"taxa_manual": TAXA_MANUAL["sim"], "coleta": bool(USAR_WEB),
                    "verificar_ap": VERIFICAR_AP, "verificar_rota": VERIFICAR_ROTA,
