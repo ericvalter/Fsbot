@@ -1479,6 +1479,8 @@ HDG ... Na proa da pista
 Transponder ... ALT
 Luzes de pouso e strobe ... Ligadas
 Freio de estacionamento ... Solto
+Ao chegar à altitude setada ... Altitude em 500 pés acima da pista de destino
+VNAV ... Ligado
 # Subida
 Potência ... Subida
 Flaps ... Recolhidos
@@ -1618,8 +1620,8 @@ function desenharChecklist() {
 /* leitura em voz alta: lê o primeiro item sem marca e só passa ao próximo quando ele é marcado */
 function ckAtual() { const l = listasChecklist()[ckLista], f = feitos(); return l ? l.itens.findIndex((_, j) => !f[ckLista + ":" + j]) : -1; }
 function ckFalar(texto) {
-  const siglas = { ILS: "I L S", FLC: "F L C", HDG: "proa", QNH: "Q N H", GPS: "G P S", ALT: "alt", "1x": "um xis" };
-  const u = new SpeechSynthesisUtterance(texto.replace(/\b(ILS|FLC|HDG|QNH|GPS|ALT|1x)\b/g, s => siglas[s]));
+  const siglas = { ILS: "I L S", VNAV: "vi nav", FLC: "F L C", HDG: "proa", QNH: "Q N H", GPS: "G P S", ALT: "alt", "1x": "um xis" };
+  const u = new SpeechSynthesisUtterance(texto.replace(/\b(ILS|VNAV|FLC|HDG|QNH|GPS|ALT|1x)\b/g, s => siglas[s]));
   u.lang = "pt-BR"; const v = speechSynthesis.getVoices().find(v => /^pt[-_]BR/i.test(v.lang)); if (v) u.voice = v;
   speechSynthesis.cancel(); speechSynthesis.speak(u);
 }
