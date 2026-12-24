@@ -1739,9 +1739,16 @@ function desenhar(s) {
   else if (s.pausado) { play.textContent = "▶  ACELERAR"; play.className = "play acelerar"; }
   else { play.textContent = "❚❚  PAUSAR"; play.className = "play pausar"; }
   if (voo && voo.parada) { voo.parada.modo = s.parada_modo || voo.parada.modo; desenharParada(voo.parada, s); }
-  const pontosTxt = !num(s.pontos_atingidos) ? ""
-    : s.parada_modo === "pontos" && num(s.parada_qtd) ? `Pontos ${s.pontos_atingidos} de ${s.parada_qtd} até parar · `
-    : num(s.pontos_total) && s.pontos_total ? `Pontos ${s.pontos_atingidos}/${s.pontos_total} · ` : "";
+  let pontosTxt = "";
+  if (num(s.pontos_atingidos)) {
+    const k = s.pontos_atingidos, tot = num(s.pontos_total) && s.pontos_total ? ` de ${s.pontos_total}` : "";
+    if (s.parada_modo === "pontos" && num(s.parada_qtd))
+      pontosTxt = k >= s.parada_qtd ? `Já passou do ${s.parada_qtd}º ponto (atingidos ${k}${tot}) · `
+                                    : `Atingidos ${k}${tot} pontos · para no ${s.parada_qtd}º · `;
+    else pontosTxt = `Atingidos ${k}${tot} pontos · `;
+  } else if (num(s.afastamento_rota) && s.afastamento_rota > s.rota_longe_nm && s.pontos_total) {
+    pontosTxt = `Avião a ${Math.round(s.afastamento_rota)} NM da rota do plano: sem contagem · `;
+  }
   $("proxWp").textContent = pontosTxt + "Indo para " + (s.wp_id ? s.wp_id + (num(s.wp_dist) ? " · " + s.wp_dist.toFixed(1) + " NM" : "") : "---");
   $("destinoNome").textContent = s.parada ? "Parada " + s.parada : (s.destino ? "Destino " + s.destino : "Destino");
   const caixa = $("distCaixa");

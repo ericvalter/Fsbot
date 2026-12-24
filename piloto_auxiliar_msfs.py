@@ -339,6 +339,26 @@ def distancia_nm(lat1, lon1, lat2, lon2):
     return 2 * 3440.065 * math.asin(math.sqrt(a))
 
 
+def perna_mais_proxima(fixos, lat, lon):
+    """Perna da rota mais perto do avião. Devolve (índice do fixo no fim da perna,
+    distância do avião até a perna em NM, fração percorrida da perna) ou None."""
+    if not fixos or not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
+        return None
+    pts = [(i, f) for i, f in enumerate(fixos) if f.get("lat") is not None and f.get("lon") is not None]
+    melhor = None
+    for (_, a), (j, b) in zip(pts, pts[1:]):
+        cl = math.cos(math.radians((a["lat"] + b["lat"] + 2 * lat) / 4))
+        bx, by = (b["lon"] - a["lon"]) * 60 * cl, (b["lat"] - a["lat"]) * 60
+        px, py = (lon - a["lon"]) * 60 * cl, (lat - a["lat"]) * 60
+        comp2 = bx * bx + by * by
+        t = 0.0 if comp2 == 0 else (px * bx + py * by) / comp2
+        tc = min(1.0, max(0.0, t))
+        afast = math.hypot(px - tc * bx, py - tc * by)
+        if melhor is None or afast <= melhor[1] + 0.05:     # empate no fixo: fica a perna seguinte
+            melhor = (j, afast, t)
+    return melhor
+
+
 def proximo_fixo_por_posicao(fixos, lat, lon):
     """Próximo fixo do plano pela posição do avião, sem depender do GPS.
     Acha a perna (fixo i-1 -> fixo i) mais perto do avião, projetando a posição sobre cada
@@ -441,20 +461,32 @@ def fixos_da_rota():
     return []
 
 
+PONTOS_ROTA_LONGE_NM = 30   # mais longe que isso da rota: não conta pontos (plano não bate com o voo)
+
+
 def pontos_atingidos(d):
-    """Quantos pontos da rota o avião já atingiu (os que ficam antes do próximo fixo)."""
-    prox = (d.get("prox_id") or "").upper()
+    """Quantos pontos da rota o avião já atingiu, pela POSIÇÃO do avião sobre a rota
+    (o GPS pode apontar direto para um ponto lá na frente, ex.: o destino).
+    None se não há plano, posição, ou se o avião está longe da rota."""
     fixos = fixos_da_rota()
-    if not prox or not fixos:
+    lat, lon = posicao_graus(d.get("lat"), d.get("lon"))
+    perna = perna_mais_proxima(fixos, lat, lon)
+    if perna is None:
         return None
-    if fixos is ((plano["dados"] or {}).get("fixos")):
-        i = indice_proximo_fixo(prox)
-        if i is not None:
-            return i
-    for i, f in enumerate(fixos):
-        if (f.get("ident") or "").upper() == prox:
-            return i
-    return None
+    j, afast, t = perna
+    d["afastamento_rota"] = afast
+    primeiro = next((i for i, f in enumerate(fixos) if f.get("lat") is not None), 0)
+    segundo = next((i for i, f in enumerate(fixos) if f.get("lat") is not None and i > primeiro), j)
+    if t < 0 and j == segundo:
+        # antes do primeiro ponto (decolando, subindo para o TOC): 0 atingidos, se estiver
+        # razoavelmente perto dele (a perna origem -> primeiro ponto não está na lista)
+        f0 = fixos[primeiro]
+        if distancia_nm(lat, lon, f0["lat"], f0["lon"]) <= 300:
+            d["afastamento_rota"] = 0.0
+            return primeiro
+    if afast > PONTOS_ROTA_LONGE_NM:
+        return None
+    return j
 
 
 def definir_parada(modo, nome=None, qtd=None):
@@ -474,9 +506,12 @@ def definir_parada(modo, nome=None, qtd=None):
         if not 1 <= qtd <= len(fixos):
             return False, f"A rota tem {len(fixos)} pontos: escolha de 1 a {len(fixos)}."
         alvo = fixos[qtd - 1]
+        ja = pontos_atingidos(dict(ULTIMO.get("d") or {}))
+        aviso = (f" Atenção: o avião já atingiu {ja} pontos, então vai parar assim que estiver no ar."
+                 if ja is not None and ja >= qtd else "")
         PONTO_PARADA.update(modo="pontos", qtd=qtd, nome="", lat=alvo.get("lat"), lon=alvo.get("lon"),
                             fonte=alvo.get("ident") or "", versao=PONTO_PARADA["versao"] + 1)
-        return True, f"Vai parar ao atingir {qtd} pontos da rota (o último é {alvo.get('ident') or '?'})."
+        return True, f"Vai parar ao atingir {qtd} pontos da rota (o último é {alvo.get('ident') or '?'}).{aviso}"
     PONTO_PARADA.update(modo="auto", nome="", lat=None, lon=None, fonte="", qtd=0,
                         versao=PONTO_PARADA["versao"] + 1)
     return True, ("Parada pelo sinal de rampa ou pela distância ao destino." if CHEGADA_POR_RAMPA
@@ -2094,6 +2129,8 @@ def estado_para_web(endereco):
         "parada_qtd": PONTO_PARADA["qtd"] or None,
         "pontos_atingidos": e.get("pontos_max") if PONTO_PARADA["modo"] == "pontos" else pontos_atingidos(d),
         "pontos_total": len(fixos_da_rota()),
+        "afastamento_rota": d.get("afastamento_rota"),
+        "rota_longe_nm": PONTOS_ROTA_LONGE_NM,
         "destino": d.get("destino_id") or (dados_plano or {}).get("destino"),
         "hdg": d.get("hdg"), "alvo": det[3] if det else None, "crs": d.get("crs"),
         "fonte": d.get("fonte"), "proa": d.get("proa"), "trilha": d.get("trilha"),
