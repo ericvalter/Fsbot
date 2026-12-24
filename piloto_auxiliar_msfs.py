@@ -39,7 +39,61 @@ from collections import deque
 from datetime import datetime
 import json
 import re
+import sys
 import threading
+
+# ---------------- Segundo plano (aberto pelo atalho, sem a janela preta) ----------------
+SEM_JANELA = "--segundo-plano" in sys.argv or sys.stdout is None
+ARQUIVO_REGISTRO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flightbag.log")
+
+
+class RegistroEmArquivo:
+    """Recebe o que iria para o terminal. Para de gravar em LIMITE letras, para não crescer
+    sem fim num voo longo. Falha de disco nunca derruba o programa."""
+    LIMITE = 1_000_000
+
+    def __init__(self, caminho):
+        self.escrito = 0
+        try:
+            # acrescenta (abrir o atalho duas vezes não apaga o registro do voo); recomeça se cresceu
+            cheio = os.path.exists(caminho) and os.path.getsize(caminho) > self.LIMITE
+            self.arquivo = open(caminho, "w" if cheio else "a", encoding="utf-8", buffering=1)
+            self.arquivo.write(f"\n==== {datetime.now():%d/%m/%Y %H:%M:%S} ====\n")
+        except OSError:
+            self.arquivo = None
+
+    def write(self, texto):
+        if self.arquivo is not None and self.escrito < self.LIMITE:
+            self.escrito += len(texto)
+            try:
+                self.arquivo.write(texto)
+            except (OSError, ValueError):
+                pass
+        return len(texto)
+
+    def flush(self):
+        pass
+
+
+def avisar_na_tela(texto):
+    """Caixa de mensagem do Windows: sem a janela preta, é o único jeito de mostrar um erro."""
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, texto, "FlightBag", 0x10 | 0x10000)
+    except Exception:
+        pass
+
+
+def erro_fatal(tipo, valor, rastro):
+    import traceback
+    traceback.print_exception(tipo, valor, rastro)
+    avisar_na_tela(f"O FlightBag não conseguiu continuar.\n\n{tipo.__name__}: {valor}\n\n"
+                   f"Detalhes em:\n{ARQUIVO_REGISTRO}")
+
+
+if SEM_JANELA and __name__ == "__main__":
+    sys.stdout = sys.stderr = RegistroEmArquivo(ARQUIVO_REGISTRO)
+    sys.excepthook = erro_fatal
 
 import efb_dados as efbd
 import dados_decea as decea
@@ -50,6 +104,8 @@ try:
     import msvcrt  # teclas no terminal (Windows)
 except ImportError:
     msvcrt = None
+if SEM_JANELA:
+    msvcrt = None  # não há terminal para ler teclas
 
 try:
     import keyboard  # opcional: atalho global (funciona com o simulador em foco)
@@ -929,7 +985,8 @@ def taxa_maxima_para(nome_aviao):
 
 
 # ---------------- Painel na tela ----------------
-os.system("")  # ativa cores/ANSI no terminal do Windows
+if not SEM_JANELA:
+    os.system("")  # ativa cores/ANSI no terminal do Windows
 VERDE, AMARELO, VERMELHO, CINZA, NEGRITO, RESET = (
     "\033[92m", "\033[93m", "\033[91m", "\033[90m", "\033[1m", "\033[0m")
 
@@ -1162,7 +1219,7 @@ def desenhar(e, d, leituras):
     texto_painel = "\n".join(L)
     ULTIMO["painel"] = texto_painel        # a janela mostra o mesmo painel
     ULTIMO["pausado"] = e.get("pausado", False)
-    if PAINEL_NO_TERMINAL:
+    if PAINEL_NO_TERMINAL and not SEM_JANELA:
         print("\033[H\033[J" + texto_painel, flush=True)
 
 
@@ -2203,6 +2260,9 @@ def iniciar_servidor_web():
             elif self.path == "/api/desconectar":
                 ok, msg = pedir_desconexao()
                 self.responder(200, {"ok": ok, "mensagem": msg})
+            elif self.path == "/api/encerrar":
+                ok, msg = pedir_encerramento()
+                self.responder(200, {"ok": ok, "mensagem": msg})
             elif self.path == "/api/plano_escolha":
                 ok, msg = aplicar_escolha_plano(corpo.get("tipo"), corpo.get("arquivo"), corpo.get("destino"))
                 self.responder(200, {"ok": ok, "mensagem": msg, "voo": resumo_voo()})
@@ -2312,8 +2372,12 @@ def iniciar_servidor_web():
             else:
                 self.responder(404, {"erro": "não encontrado"})
 
+    class Servidor(ThreadingHTTPServer):
+        # no Windows, reaproveitar o endereço deixaria dois programas na mesma porta
+        allow_reuse_address = os.name != "nt"
+
     try:
-        servidor = ThreadingHTTPServer(("0.0.0.0", PORTA_WEB), Tratador)
+        servidor = Servidor(("0.0.0.0", PORTA_WEB), Tratador)
     except OSError as ex:
         print(f"Tablet: não consegui abrir a porta {PORTA_WEB} ({ex}).")
         return None
@@ -3051,6 +3115,20 @@ def pedir_desconexao():
     return True, "Desconectando…"
 
 
+def pedir_encerramento():
+    """Fecha o programa (botão da interface). O fim do __main__ devolve 1x e desconecta."""
+    def encerrar():
+        PARAR.set()
+        webview = sys.modules.get("webview")     # janela própria: fechar libera o __main__
+        for janela in list(getattr(webview, "windows", None) or []):
+            try:
+                janela.destroy()
+            except Exception:
+                pass
+    threading.Timer(0.5, encerrar).start()       # dá tempo de a resposta chegar à tela
+    return True, "Encerrando o FlightBag…"
+
+
 # ---------------- Escolha do plano (antes de conectar) ----------------
 _CACHE_PLNS = {}
 
@@ -3241,13 +3319,33 @@ def abrir_interface(url):
     return False
 
 
+def ja_esta_aberto():
+    """True se outro FlightBag já responde na porta (abrir o atalho duas vezes)."""
+    import http.client
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", PORTA_WEB, timeout=2)
+        c.request("GET", "/api/voo")
+        r = c.getresponse()
+        return r.status == 200 and "escolha" in json.loads(r.read())
+    except Exception:
+        return False
+
+
 if __name__ == "__main__":
     n = carregar_ajustes()
     if n:
         print(f"{n} ajuste(s) carregado(s) de {ARQUIVO_AJUSTES}")
+    if ja_esta_aberto():
+        print("O FlightBag já está aberto: mostrando a interface.", flush=True)
+        import webbrowser
+        webbrowser.open(f"http://localhost:{PORTA_WEB}/")
+        sys.exit(0)
     # jeito novo: a interface abre primeiro; a conexão é pedida pelo botão "Conectar"
     coleta = USAR_WEB
-    ligar_coleta()                         # o servidor é a própria interface
+    if not ligar_coleta() and SEM_JANELA:  # o servidor é a própria interface
+        avisar_na_tela(f"A porta {PORTA_WEB} está ocupada por outro programa, então a interface "
+                       "não abre.\n\nFeche o outro programa, ou reinicie o PC, e tente de novo.")
+        sys.exit(1)
     if not coleta:
         desligar_coleta()
     restaurar_escolha_plano()

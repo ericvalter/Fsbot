@@ -313,7 +313,8 @@
               <div class="dica" id="vSessaoMsg" style="min-height:2.6em"></div>
               <button class="botao-grande verde" id="vConectar" onclick="vConectar()">Conectar ao simulador</button>
               <button class="botao-grande vermelho" id="vDesconectar" onclick="vDesconectar()">Parar e desconectar</button>
-              <div class="dica" style="margin-top:8px">Ao desconectar, a simulação volta para 1x.</div></div>
+              <div class="dica" style="margin-top:8px">Ao desconectar, a simulação volta para 1x.</div>
+              <button class="botao" id="vEncerrar" style="margin-top:14px;width:100%;min-height:44px" onclick="vEncerrar()">Encerrar o programa</button></div>
           </div>
         </div>
       </section>
@@ -1121,6 +1122,11 @@ async function vDesconectar() {
   try { const j = await (await fetch("/api/desconectar", { method: "POST" })).json(); aviso(j.mensagem); } catch (e) { aviso("Sem resposta do PC"); }
   setTimeout(carregarVoo, 300);
 }
+async function vEncerrar() {
+  if (!confirm("Encerrar o FlightBag no PC? Ele desconecta do simulador e a interface para, também no tablet.")) return;
+  try { const j = await (await fetch("/api/encerrar", { method: "POST" })).json(); aviso(j.mensagem); encerrado = j.ok; }
+  catch (e) { aviso("Sem resposta do PC"); }
+}
 function quandoTxt(t) { return t ? new Date(t * 1000).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : ""; }
 function desenharVoo() {
   if (!voo) return;
@@ -1765,17 +1771,21 @@ function desenhar(s) {
 
 /* O PC empurra o estado quando algo muda (Server-Sent Events): conectado, até 2x por
    segundo; desconectado, nada trafega até alguém conectar ou mudar algo. */
-let canal = null;
+let canal = null, encerrado = false;
+const TXT_SEM_CONEXAO = $("desconectado").innerHTML;
 function abrirCanal() {
   if (!window.EventSource) return atualizarAntigo();           /* navegador muito antigo */
   canal = new EventSource("/api/eventos");
   canal.onmessage = ev => {
     falhas = 0; $("desconectado").classList.remove("ativo"); $("tpPonto").classList.add("on");
+    $("desconectado").innerHTML = TXT_SEM_CONEXAO;
     try { desenhar(JSON.parse(ev.data)); } catch (e) {}
   };
   canal.onopen = () => { falhas = 0; $("tpPonto").classList.add("on"); };
   canal.onerror = () => {                                      /* o navegador reconecta sozinho */
     $("tpPonto").classList.remove("on");
+    if (encerrado) { encerrado = false; falhas = 3;
+      $("desconectado").innerHTML = "FlightBag encerrado.<br>Pode fechar esta página. Para voltar, abra pelo ícone no PC."; }
     if (++falhas >= 3) $("desconectado").classList.add("ativo");
   };
 }
