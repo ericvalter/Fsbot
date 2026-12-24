@@ -1221,7 +1221,7 @@ function desenharVoo() {
   $("vAuto").checked = !voo.opcoes.taxa_manual; $("vColeta").checked = voo.opcoes.coleta; $("vDesvio").checked = !!voo.opcoes.desacelerar_desvio;
   const al = [voo.opcoes.verificar_ap && "piloto automático", voo.opcoes.verificar_rota && "desvio da rota", voo.opcoes.verificar_stall && "stall"].filter(Boolean);
   $("vAlarmes").textContent = al.length ? "Alarmes ligados: " + al.join(", ") + "." : "Alarmes desligados.";
-  $("vEndereco").textContent = voo.endereco ? "Tablet: " + voo.endereco : "";
+  $("vEndereco").textContent = (voo.endereco ? "Tablet: " + voo.endereco + " · " : "") + "Versão " + (voo.versao || "antiga");
   desenharSessao(voo.sessao.estado, voo.sessao.mensagem);
   /* a fonte da tela Rota acompanha a escolha */
   if (vEscolhaVista !== e.versao) { vEscolhaVista = e.versao; const f = e.tipo === "simbrief" ? "simbrief" : "sim"; if (f !== fontePlano) escolherFonte(f); }

@@ -44,6 +44,7 @@ import threading
 
 # ---------------- Segundo plano (aberto pelo atalho, sem a janela preta) ----------------
 SEM_JANELA = "--segundo-plano" in sys.argv or sys.stdout is None
+VERSAO = "24/12 · GPS como antes"     # aparece na tela Voo: confere se a versão nova está rodando
 ARQUIVO_REGISTRO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flightbag.log")
 
 
@@ -401,7 +402,8 @@ def corrigir_proximo_pelo_plano(d):
 
 def escolher_distancia(d):
     """Calcula a distância por coordenadas e escolhe a fonte usada."""
-    corrigir_proximo_pelo_plano(d)
+    # (24/12/2026) a troca do próximo ponto do GPS pelo do plano foi desligada a pedido do Eric:
+    # a leitura do GPS voltou a ser a de antes. corrigir_proximo_pelo_plano() não é mais chamada.
     d["dist_coord"] = None
     if (DESTINO_LAT is not None and DESTINO_LON is not None
             and isinstance(d["lat"], (int, float)) and isinstance(d["lon"], (int, float))):
@@ -455,6 +457,14 @@ PONTOS_ROTA_LONGE_NM = 30   # mais longe que isso da rota: não conta pontos (pl
 
 
 def pontos_atingidos(d):
+    """Versão protegida: um erro aqui nunca pode derrubar a leitura nem a tela."""
+    try:
+        return _pontos_atingidos(d)
+    except Exception:
+        return None
+
+
+def _pontos_atingidos(d):
     """Quantos pontos da rota o avião já atingiu, pela POSIÇÃO do avião sobre a rota
     (o GPS pode apontar direto para um ponto lá na frente, ex.: o destino).
     None se não há plano, posição, ou se o avião está longe da rota."""
@@ -547,6 +557,13 @@ def definir_ponto_parada(nome):
 
 
 def distancia_ponto_parada(d):
+    try:
+        return _distancia_ponto_parada(d)
+    except Exception:
+        return None
+
+
+def _distancia_ponto_parada(d):
     """Distância até o ponto de parada (ou o último dos N pontos): em linha reta."""
     if PONTO_PARADA["modo"] == "auto" or PONTO_PARADA["lat"] is None:
         return None
@@ -1413,8 +1430,6 @@ def limite_por_desvio(xtk):
 
 def desvio_lateral(d):
     """Distância (NM) do avião até a linha da perna atual: + = à direita da rota."""
-    if d.get("xtk_plano") is not None:              # próximo ponto veio do plano: desvio da perna do plano
-        return d["xtk_plano"]
     dist, brg, crs = d.get("prox_dist"), d.get("brg"), d.get("crs")
     if not all(isinstance(v, (int, float)) for v in (dist, brg, crs)):
         return None
@@ -2109,10 +2124,9 @@ def estado_para_web(endereco):
         "lim": {"bank_ok": VAR_BANK_OK, "bank_ruim": VAR_BANK_RUIM,
                 "pitch_ok": VAR_PITCH_OK, "pitch_ruim": VAR_PITCH_RUIM,
                 "vs_ok": VAR_VS_OK, "vs_ruim": VAR_VS_RUIM},
-        "dist": d.get("dist_parada") if PONTO_PARADA["modo"] != "auto" else d.get("dist_destino"),
-        "fonte_dist": "ponto de parada" if PONTO_PARADA["modo"] != "auto" else d.get("fonte_dist"),
+        "dist": d.get("dist_parada") if PONTO_PARADA["modo"] == "ponto" else d.get("dist_destino"),
+        "fonte_dist": "ponto de parada" if PONTO_PARADA["modo"] == "ponto" else d.get("fonte_dist"),
         "dist_menu": (PONTO_PARADA_NM if PONTO_PARADA["modo"] == "ponto" else
-                      0 if PONTO_PARADA["modo"] == "pontos" else
                       DISTANCIA_RESERVA_NM if CHEGADA_POR_RAMPA else DISTANCIA_MENU_NM),
         "parada": (PONTO_PARADA["nome"] if PONTO_PARADA["modo"] == "ponto" else
                    f"{PONTO_PARADA['qtd']}º ponto ({PONTO_PARADA['fonte']})" if PONTO_PARADA["modo"] == "pontos"
@@ -3369,6 +3383,7 @@ def resumo_voo():
                    "verificar_stall": VERIFICAR_STALL,
                    "desacelerar_desvio": bool(REDUZIR_POR_DESVIO or DESVIO_PAUSAR)},
         "endereco": ULTIMO.get("endereco_web"),
+        "versao": VERSAO,
     }
 
 
@@ -3444,6 +3459,7 @@ def ja_esta_aberto():
 
 
 if __name__ == "__main__":
+    print(f"FlightBag versão {VERSAO}", flush=True)
     n = carregar_ajustes()
     if n:
         print(f"{n} ajuste(s) carregado(s) de {ARQUIVO_AJUSTES}")
