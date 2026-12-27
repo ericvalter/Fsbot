@@ -12,6 +12,7 @@ Script em Python que se conecta ao MSFS (2020/2024) pelo SimConnect e:
 - **Modos de parada:** em "Parada da simulação" (telas *Voo* e *Rota*) escolha **Rampa / distância** (padrão), **Ponto** (pelo nome) ou **Nº de pontos** (para depois de o avião atingir N pontos da rota; a lista da Rota mostra o número de cada ponto).
 - **Parar num ponto escolhido:** na tela *Voo*, em "Parar no ponto", digite um fixo da rota ou um aeroporto (ex.: `PORTA` ou `SBGR`). O programa para a 1 NM dele, ou logo depois de passar por ele, e ignora a regra abaixo.
 - **Quando chega o sinal de rampa** (glideslope do ILS ou glidepath do GPS, o *vertical path*), a menos de 50 NM do destino, desce para 1x, traz o simulador para a frente e aperta ESC. Se o sinal não vier, faz o mesmo a 10 NM do destino. Desligando "Parar quando o sinal de rampa chegar" na janela de ajustes, volta a parar a 30 NM.
+- **Responde ao ATC do simulador** (MSFS 2024): com a janela do ATC aberta, identifica quando o ATC espera resposta e aperta Enter. Também completa a troca de frequência. Pedidos e o cumprimento das instruções (altitude, proa) continuam com você. Liga e desliga em *Início > Rádio ATC*. Se alguma mensagem ficar sem resposta, o texto dela está em `atc.log`.
 - **ESC do jogador** desce para 1x e para a aceleração.
 - **Interface única** (PC e tablet): telas Voo (preparar e conectar), Painel (igual ao
   terminal) e Ajustes (limites, *Salvar*, *Restaurar padrão*, *Testar ESC*).

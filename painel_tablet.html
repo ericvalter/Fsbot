@@ -346,6 +346,9 @@
             <div class="cartao"><h3>Vento</h3><div class="gr" id="inVento">---</div><div class="dica" id="inTemp"></div></div>
             <div class="cartao"><h3>Estabilidade</h3><div class="gr" id="inSit">---</div><div class="dica" id="inSitInfo"></div></div>
             <div class="cartao" style="grid-column:1/-1"><h3>Rádio ATC</h3>
+              <label class="chave"><input type="checkbox" id="atcAuto" onchange="atcLigar(this.checked)"><span></span>
+                <div><b>Responder sozinho</b><div class="dica" id="atcSit">---</div></div></label>
+              <div class="dica" id="atcResp" style="margin:6px 0"></div>
               <div class="atc-botoes">
                 <button class="botao" onclick="comando('atc_janela')">Abrir / fechar ATC</button>
                 <button class="botao ac" onclick="comando('atc_1')">1</button><button class="botao ac" onclick="comando('atc_2')">2</button><button class="botao ac" onclick="comando('atc_3')">3</button><button class="botao ac" onclick="comando('atc_4')">4</button><button class="botao ac" onclick="comando('atc_5')">5</button><button class="botao ac" onclick="comando('atc_6')">6</button><button class="botao ac" onclick="comando('atc_7')">7</button><button class="botao ac" onclick="comando('atc_8')">8</button><button class="botao ac" onclick="comando('atc_9')">9</button><button class="botao ac" onclick="comando('atc_0')">0</button>
@@ -1158,6 +1161,16 @@ async function vOpcao(corpo) {
   try { const j = await (await fetch("/api/opcoes", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(corpo) })).json(); voo = j.voo; desenharVoo(); } catch (e) { aviso("Sem resposta do PC"); }
 }
+/* resposta automática ao ATC (tela Início) */
+let atcEspera = 0;                    /* depois do toque, espera o PC confirmar antes de redesenhar a chave */
+async function atcLigar(ligar) { atcEspera = Date.now() + 1500; await vOpcao({ atc_auto: ligar }); }
+function desenharAtc(s) {
+  const a = s.atc || {};
+  if (Date.now() > atcEspera) $("atcAuto").checked = !!a.ligado;
+  $("atcSit").textContent = !a.ligado ? "desligado: você responde" : s.sessao !== "conectado" ? "conecte ao simulador"
+    : a.situacao + (a.estacao ? " · " + a.estacao : "");
+  $("atcResp").textContent = a.resposta ? `Última resposta (${a.hora}): ${a.resposta}` : "";
+}
 async function vConectar() {
   try { const j = await (await fetch("/api/conectar", { method: "POST" })).json(); aviso(j.mensagem); } catch (e) { aviso("Sem resposta do PC"); }
   setTimeout(carregarVoo, 300);
@@ -1776,6 +1789,7 @@ function desenhar(s) {
     $("inTemp").textContent = num(f.temp) ? f.temp.toFixed(0) + " °C · " + fmt(f.pressao, 0, " hPa") : "";
     $("inSit").textContent = { estavel: "Estável", instavel: "Instável", pausado: "Pausado", manual: "Taxa manual" }[s.situacao_tipo] || "Intermediária";
     $("inSit").className = "gr " + ({ estavel: "ok", instavel: "ruim" }[s.situacao_tipo] || "md");
+    desenharAtc(s);
     $("inSitInfo").textContent = s.situacao_tipo === "instavel" ? s.situacao : (s.falta || []).slice(0, 2).join(" · ");
   }
   if (telaAtual === "mapa" || telaAtual === "plano") {

@@ -28,6 +28,9 @@ Faz duas coisas ao mesmo tempo:
    - Apertando de novo, volta ao normal e sobe até 16x quando estiver estável.
    - O HDG continua sendo sincronizado durante a pausa.
 
+6. ATC (MSFS 2024): lê a janela do ATC e, quando ela espera uma resposta,
+   aperta Enter (atc_msfs.py). Pedidos (altitude, pouso...) continuam com você.
+
 Requisitos (Windows, MSFS aberto e em voo):
     pip install SimConnect
 """
@@ -44,7 +47,7 @@ import threading
 
 # ---------------- Segundo plano (aberto pelo atalho, sem a janela preta) ----------------
 SEM_JANELA = "--segundo-plano" in sys.argv or sys.stdout is None
-VERSAO = "24/12 · GPS como antes"     # aparece na tela Voo: confere se a versão nova está rodando
+VERSAO = "27/12 · resposta automática ao ATC"     # aparece na tela Voo: confere se a versão nova está rodando
 ARQUIVO_REGISTRO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flightbag.log")
 
 
@@ -98,6 +101,7 @@ if SEM_JANELA and __name__ == "__main__":
 
 import efb_dados as efbd
 import dados_decea as decea
+import atc_msfs
 
 from SimConnect import SimConnect, AircraftRequests, AircraftEvents
 
@@ -195,6 +199,8 @@ PONTO_PARADA_NM = 1            # com um ponto de parada escolhido: para a X NM d
 DISTANCIA_RESERVA_NM = 10       # com a rampa ligada: se o sinal não vier, para mesmo assim aqui
 ACAO_CHEGADA = "menu"           # "menu" = traz o simulador para a frente e aperta ESC
                                 # "pausar" = só pausa o simulador (PAUSE_ON)
+ATC_AUTO = True                 # responde sozinho ao ATC do simulador (MSFS 2024, janela do ATC aberta)
+ATC_ESPERA_S = 3                # segundos entre a mensagem do ATC chegar e a resposta
 USAR_TECLADO_GLOBAL = False     # True = escuta o teclado do Windows inteiro (ESC e atalho abaixo).
                                 # Desligado por segurança: esse "gancho" de teclado é a única parte
                                 # do script que pode travar teclado/mouse do PC se o script engasgar.
@@ -1090,13 +1096,13 @@ eventos = deque(maxlen=12)
 
 
 MUDANCA = threading.Condition()  # acorda as telas abertas quando algo muda
-VERSAO = {"n": 0}
+CONTADOR = {"n": 0}
 
 
 def avisar_mudanca():
     """Avisa as telas (empurrão): sem isso, desconectado, nada é enviado."""
     with MUDANCA:
-        VERSAO["n"] += 1
+        CONTADOR["n"] += 1
         MUDANCA.notify_all()
 
 
@@ -1379,6 +1385,35 @@ def apertar_esc_no_simulador():
     return False, "janela do simulador não encontrada e biblioteca keyboard ausente"
 
 
+# ---------------- Resposta automática ao ATC ----------------
+_relogio_sim = {"valor": None, "mudou": 0.0}
+
+
+def simulacao_correndo():
+    """True se o relógio do simulador está andando. Com o menu aberto (ESC) ou em pausa ele para,
+    e aí o Enter apertaria um botão do menu."""
+    agora = time.time()
+    valor = (ULTIMO.get("d") or {}).get("tempo_sim")
+    if valor is None or _relogio_sim["valor"] is None:     # primeira leitura: ainda não dá para saber
+        _relogio_sim["valor"] = valor
+        return False
+    if valor != _relogio_sim["valor"]:
+        _relogio_sim.update(valor=valor, mudou=agora)
+    return agora - _relogio_sim["mudou"] < 2.5 and agora > ESC_PROPRIO_ATE["t"] + 5
+
+
+ATC = atc_msfs.VigiaATC(
+    ligado=lambda: ATC_AUTO and SESSAO["estado"] == "conectado",
+    voando=simulacao_correndo,
+    no_ar=lambda: (ULTIMO.get("d") or {}).get("chao") is False,
+    espera=lambda: ATC_ESPERA_S,
+    na_frente=lambda: atc_msfs.simulador_na_frente(achar_janela_simulador),
+    enter=atc_msfs.apertar_enter,
+    avisar=lambda texto, cor: registrar(texto, {"ok": VERDE, "meio": AMARELO, "ruim": VERMELHO}[cor]))
+# sem a barra do MSFS 2024, manda o evento antigo do simulador
+ATC.falha_janela = lambda: PEDIDOS["acoes"].append("atc_janela")
+
+
 # ---------------- Interface ----------------
 INTERFACE = "web"               # "web" = abre a interface (janela própria com pywebview, ou navegador)
                                 # "terminal" = não abre nada; use o endereço no navegador/tablet
@@ -1480,10 +1515,12 @@ AJUSTAVEIS = [
     ("Chegada", "PONTO_PARADA_NM", "Para a X NM do ponto de parada escolhido", 0.5, 0, 50, None),
     ("Chegada", "RAMPA_DIST_MAX_NM", "Aceita o sinal de rampa a menos de (NM)", 5, 5, 200, None),
     ("Chegada", "DISTANCIA_RESERVA_NM", "Sem sinal de rampa, para a (NM)", 1, 0, 100, None),
+    ("ATC", "ATC_ESPERA_S", "Espera antes de responder ao ATC (s)", 1, 0, 30, None),
     ("Segurança", "DESVIO_ALARME_NM", "Alarme se sair da rota mais de (NM)", 0.5, 0.2, 50, None),
     ("Segurança", "DESVIO_PAUSA_S", "Pausa o MSFS após X s de alarme de rota", 10, 10, 3600, None),
 ]
 BOOLEANOS = [
+    ("ATC", "ATC_AUTO", "Responder sozinho ao ATC do simulador"),
     ("Chegada", "CHEGADA_POR_RAMPA", "Parar quando o sinal de rampa (vertical path) chegar"),
     ("Rota (modo HDG)", "SO_EM_MODO_HDG", "Só mexer no HDG com o AP no modo HDG"),
     ("Rota (modo HDG)", "CORRIGIR_DESVIO", "Corrigir vento e desvio da rota"),
@@ -2114,6 +2151,7 @@ def estado_para_web(endereco):
         "rota_lado": ALARME_ROTA["lado"], "rota_pausou": ALARME_ROTA["ativo"] and ALARME_ROTA["pausou"],
         "ap_ligado": (ULTIMO.get("d") or {}).get("ap_algum"),
         "manual": TAXA_MANUAL["sim"],
+        "atc": dict(ATC.estado, ligado=bool(ATC_AUTO)),
         "sessao": SESSAO["estado"], "sessao_msg": SESSAO["mensagem"],
         "plano_escolha": {"tipo": PLANO_ESCOLHA["tipo"], "versao": PLANO_ESCOLHA["versao"]},
         "taxa": d.get("taxa"), "limite": e.get("limite") or TAXA_ALTA, "perto_wp": e.get("perto_wp"),
@@ -2259,13 +2297,13 @@ def iniciar_servidor_web():
                         time.sleep(0.5)                      # dados ao vivo do simulador
                     else:
                         with MUDANCA:
-                            if VERSAO["n"] == visto:
+                            if CONTADOR["n"] == visto:
                                 MUDANCA.wait(timeout=60)     # dorme até alguma mudança
-                        if VERSAO["n"] == visto and SESSAO["estado"] != "conectado":
+                        if CONTADOR["n"] == visto and SESSAO["estado"] != "conectado":
                             self.wfile.write(b": vivo\n\n")  # comentário: a página ignora
                             self.wfile.flush()
                             continue
-                    visto = VERSAO["n"]
+                    visto = CONTADOR["n"]
                     corpo = json.dumps(estado_para_web(endereco), ensure_ascii=False, default=str)
                     self.wfile.write(f"data: {corpo}\n\n".encode("utf-8"))
                     self.wfile.flush()
@@ -2352,7 +2390,7 @@ def iniciar_servidor_web():
                 self.responder(500, {"erro": str(ex)})
 
         def do_POST(self):
-            global SIMBRIEF_USUARIO, AISWEB_CHAVE, AISWEB_SENHA, CARTO_CHAVE, REDUZIR_POR_DESVIO, DESVIO_PAUSAR
+            global SIMBRIEF_USUARIO, AISWEB_CHAVE, AISWEB_SENHA, CARTO_CHAVE, REDUZIR_POR_DESVIO, DESVIO_PAUSAR, ATC_AUTO
             try:
                 tamanho = int(self.headers.get("Content-Length") or 0)
                 corpo = json.loads(self.rfile.read(tamanho) or b"{}")
@@ -2417,6 +2455,10 @@ def iniciar_servidor_web():
                     registrar("Desaceleração por desvio de rota " +
                               ("LIGADA." if REDUZIR_POR_DESVIO else "DESLIGADA (o alarme continua)."),
                               VERDE if REDUZIR_POR_DESVIO else AMARELO)
+                if "atc_auto" in corpo:
+                    ATC_AUTO = bool(corpo["atc_auto"])
+                    registrar("Resposta automática ao ATC " + ("LIGADA." if ATC_AUTO else "DESLIGADA."),
+                              VERDE if ATC_AUTO else AMARELO)
                 if "coleta" in corpo:
                     ligar_coleta() if corpo["coleta"] else desligar_coleta()
                 try:
@@ -2441,6 +2483,9 @@ def iniciar_servidor_web():
                         self.responder(200, {"ok": True, "mensagem":
                                              "Aumentando a taxa" if acao == "taxa_mais"
                                              else "Diminuindo a taxa"})
+                elif acao == "atc_janela":
+                    ATC.pedido_janela = True        # o vigia abre/fecha pela barra do simulador
+                    self.responder(200, {"ok": True, "mensagem": "Enviado: " + ACOES_CABINE[acao][1]})
                 elif acao in ACOES_CABINE:
                     PEDIDOS["acoes"].append(acao)
                     self.responder(200, {"ok": True, "mensagem": "Enviado: " + ACOES_CABINE[acao][1]})
@@ -3479,12 +3524,13 @@ if __name__ == "__main__":
     restaurar_escolha_plano()
     trabalho = threading.Thread(target=rodar_em_segundo_plano, daemon=True)
     trabalho.start()
+    ATC.iniciar(PARAR)
     url = f"http://localhost:{PORTA_WEB}/"
     print(f"\nInterface: {url}   (tablet: {ULTIMO.get('endereco_web') or '---'})")
     print("Prepare o voo e clique em Conectar. Ctrl+C aqui encerra o programa.\n")
     try:
-        janela = INTERFACE == "web" and abrir_interface(url)
-        while not janela and not PARAR.is_set():
+        com_janela = INTERFACE == "web" and abrir_interface(url)   # não chamar de "janela": é uma função
+        while not com_janela and not PARAR.is_set():
             time.sleep(0.5)
     except KeyboardInterrupt:
         pass
