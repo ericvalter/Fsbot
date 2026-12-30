@@ -64,8 +64,10 @@ a menos de `AP_SILENCIO_PERTO_NM` (15 NM) do destino, onde é normal desligar pa
 
 **A321LR (MSFS 2024)**: o piloto automático é lido pelas variáveis do próprio avião
 (`airbus_inibuilds.py`). A tela *Voo* mostra "Piloto automático: LIGADO (AP1, NAV)".
-Carregue o plano do SimBrief: se o GPS do simulador vier vazio, a distância sai dele.
-O desvio da rota nesse avião é medido só pelo plano; sem plano, não há esse alarme.
+Nesse avião, o desvio da rota só é medido com o SimBrief ou um .PLN ativo.
+
+**Fonte ativa da rota**: o botão SimBrief / Simulador (GPS) da tela *Rota* (ou a escolha da tela *Voo*)
+define de onde vêm o próximo ponto, a distância, o curso, o desvio e o HDG automático.
 
 **Alarme de desvio da rota** (`VERIFICAR_ROTA`): se o avião ficar mais de
 `DESVIO_ALARME_NM` (2 NM) fora da linha da perna atual do GPS por 10 s, a mesma faixa

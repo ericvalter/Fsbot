@@ -667,6 +667,10 @@ function abrir(nome) {
 function modoDivisao(m) { $("dividido").className = "dividido " + m; guardar("divisao", m); setTimeout(() => mapa && mapa.invalidateSize(), 60); }
 modoDivisao(ler("divisao", ""));
 fetch("/api/voo", { cache: "no-store" }).then(r => r.json()).then(j => { voo = j; vTipoAberto = j.escolha.tipo; vEscolhaVista = j.escolha.versao;
+  /* uma vez só: antes o botão da Rota não chegava ao PC; leva para lá a fonte que estava na tela */
+  const tablet = fontePlano === "simbrief" && j.escolha.tipo === "gps" && j.simbrief.usuario && !ler("fonteUnificada", "");
+  guardar("fonteUnificada", "1");
+  if (tablet) vEscolher({ tipo: "simbrief" }); else mostrarFonte(j.escolha.tipo === "simbrief" ? "simbrief" : "sim");
   if (j.sessao.estado !== "conectado") abrir("voo"); else desenharVoo(); }).catch(() => {});
 
 /* ================= comandos ================= */
@@ -883,7 +887,8 @@ async function carregarPlano(recarregar) {
 async function salvarSimbrief() {
   $("planoErro").textContent = "Carregando…";
   try { const r = await fetch("/api/simbrief", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ usuario: $("sbUsuario").value.trim() }) }); mostrarPlano(await r.json()); }
+      body: JSON.stringify({ usuario: $("sbUsuario").value.trim() }) }); const j = await r.json(); mostrarPlano(j);
+    if (j.plano && !j.erro) await escolherFonte("simbrief"); }
   catch (e) { $("planoErro").textContent = "Falha ao falar com o PC."; }
 }
 function mostrarPlano(j) {
@@ -892,7 +897,13 @@ function mostrarPlano(j) {
   planoSimbrief = j.plano; aplicarFonte();
 }
 /* fonte da rota: plano do SimBrief ou o que o GPS do avião sabe */
-function escolherFonte(f) { fontePlano = f; guardar("fontePlano", f); aplicarFonte(); }
+function mostrarFonte(f) { fontePlano = f; guardar("fontePlano", f); aplicarFonte(); }
+/* o botão da tela Rota muda a fonte ATIVA no PC (a mesma da tela Voo), não só o desenho */
+async function escolherFonte(f) {
+  mostrarFonte(f);
+  const tipo = voo ? voo.escolha.tipo : null;
+  if (f === "simbrief" ? tipo !== "simbrief" : (tipo === "simbrief" || !tipo)) await vEscolher({ tipo: f === "simbrief" ? "simbrief" : "gps" });
+}
 function aplicarFonte() {
   planoAtual = fontePlano === "simbrief" ? planoSimbrief : null;
   document.querySelectorAll("#fontePlano button").forEach(b => b.classList.toggle("ativa", b.dataset.fonte === fontePlano));
@@ -1238,7 +1249,7 @@ function desenharVoo() {
   $("vEndereco").textContent = (voo.endereco ? "Tablet: " + voo.endereco + " · " : "") + "Versão " + (voo.versao || "antiga");
   desenharSessao(voo.sessao.estado, voo.sessao.mensagem);
   /* a fonte da tela Rota acompanha a escolha */
-  if (vEscolhaVista !== e.versao) { vEscolhaVista = e.versao; const f = e.tipo === "simbrief" ? "simbrief" : "sim"; if (f !== fontePlano) escolherFonte(f); }
+  if (vEscolhaVista !== e.versao) { vEscolhaVista = e.versao; const f = e.tipo === "simbrief" ? "simbrief" : "sim"; if (f !== fontePlano) mostrarFonte(f); }
 }
 function desenharSessao(st, msg) {
   const nomes = { desconectado: "DESCONECTADO", conectando: "CONECTANDO…", conectado: "CONECTADO", erro: "NÃO CONECTOU" };

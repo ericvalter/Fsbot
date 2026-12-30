@@ -47,7 +47,7 @@ import threading
 
 # ---------------- Segundo plano (aberto pelo atalho, sem a janela preta) ----------------
 SEM_JANELA = "--segundo-plano" in sys.argv or sys.stdout is None
-VERSAO = "30/12-b · desvio do A321LR pelo plano"     # aparece na tela Voo: confere se a versão nova está rodando
+VERSAO = "30/12-c · segue a fonte ativa (SimBrief ou GPS)"     # aparece na tela Voo: confere se a versão nova está rodando
 ARQUIVO_REGISTRO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flightbag.log")
 
 
@@ -375,85 +375,125 @@ def perna_mais_proxima(fixos, lat, lon):
     return melhor
 
 
-def proximo_fixo_por_posicao(fixos, lat, lon):
-    """Próximo fixo do plano pela posição: o fim da perna mais perto do avião.
-    Devolve (índice, distância até ele em NM, desvio lateral com sinal) ou (None, None, None)."""
-    perna = perna_mais_proxima(fixos, lat, lon)
-    if perna is None:
-        return None, None, None
-    j = perna[0]
-    return j, distancia_nm(lat, lon, fixos[j]["lat"], fixos[j]["lon"]), perna[3]
+def plano_ativo():
+    """Fixos do plano escolhido como fonte do voo (SimBrief ou arquivo .PLN).
+    [] quando a fonte ativa é o GPS do avião, ou se o plano ainda não foi carregado."""
+    dados = {"simbrief": plano["dados"], "pln": PLANO_PLN.get("dados")}.get(PLANO_ESCOLHA["tipo"]) or {}
+    # TOC e TOD não são pontos de curva: ficam fora do cálculo
+    return [f for f in dados.get("fixos") or [] if f.get("lat") is not None and f.get("lon") is not None
+            and (f.get("ident") or "").upper() not in ("TOC", "TOD")]
 
 
-def corrigir_proximo_pelo_plano(d):
-    """Alguns aviões (ex.: Citation Longitude) informam ao GPS um próximo ponto que não é da rota
-    (ex.: "ATC."). Nesse caso, próximo fixo e distância até ele vêm do plano, pela posição."""
-    escolha = PLANO_ESCOLHA["tipo"]
-    if escolha == "pln" and PLANO_PLN.get("dados"):
-        fixos = PLANO_PLN["dados"].get("fixos") or []
-    elif plano["dados"]:
-        fixos = plano["dados"].get("fixos") or []
-    else:
-        return d
-    prox = (d.get("prox_id") or "").upper()
-    if prox and any((f.get("ident") or "").upper() == prox for f in fixos):
-        return d                                        # o GPS está seguindo a rota: confia nele
-    if re.fullmatch(r"[A-Z0-9]{2,7}", prox):
-        return d        # nome válido fora do plano (ex.: fixo da aproximação): confia no GPS
+_seguindo = {"rota": None, "perna": None}      # perna atual do plano (evita pular para outra parte da rota)
+
+
+def perna_atual(rota, lat, lon, no_chao):
+    """Como perna_mais_proxima, mas continua da perna em que o avião estava: numa rota que
+    se cruza ou passa duas vezes no mesmo lugar, não pula para a outra parte."""
+    chave = [(f["lat"], f["lon"]) for f in rota]
+    if _seguindo["rota"] != chave:
+        _seguindo.update(rota=chave, perna=1 if no_chao else None)
+    k = _seguindo["perna"]
+    achada = perna_mais_proxima(rota, lat, lon)
+    if k is not None and achada is not None:
+        perto = perna_mais_proxima(rota[k - 1:k + 3], lat, lon)
+        if perto is not None and perto[1] <= achada[1] + 5:
+            achada = (perto[0] + k - 1,) + perto[1:]
+    if achada is None:
+        return None
+    j, afast, t, xtk = achada
+    a, b = rota[j - 1], rota[j]
+    if 0 <= t <= 1 and (a["lat"], a["lon"]) != (b["lat"], b["lon"]):
+        xtk = desvio_do_circulo_maximo(a, b, lat, lon)      # a reta do mapa erra em pernas longas
+        afast = abs(xtk)
+    if afast <= PONTOS_ROTA_LONGE_NM:
+        _seguindo["perna"] = j
+    return j, afast, t, xtk
+
+
+def seguir_plano(d):
+    """Com o SimBrief ou um .PLN como fonte ativa, o próximo ponto, a distância, o curso e o
+    desvio vêm TODOS do plano, pela posição do avião. Nunca mistura plano com GPS: ou o
+    conjunto inteiro vem do plano, ou (GPS ativo, plano longe do voo) inteiro do GPS."""
+    fixos = plano_ativo()
     lat, lon = posicao_graus(d.get("lat"), d.get("lon"))
-    i, ate, xtk = proximo_fixo_por_posicao(fixos, lat, lon)
-    if i is not None and xtk is not None and abs(xtk) > PONTOS_ROTA_LONGE_NM:
-        return d        # avião longe da rota do plano (plano de outro voo?): não mistura, fica o GPS
-    if i is not None:
-        # o desvio lateral do GPS mistura o ponto dele com a distância deste: usa o do plano
-        d["xtk_plano"] = xtk
-        d["prox_id_gps"] = d.get("prox_id")
-        d["prox_id"] = fixos[i].get("ident")
-        d["prox_dist"] = ate
-        d["prox_pelo_plano"] = True
-    return d
-
-
-def proximo_pelo_plano_sem_gps(d):
-    """Só no A321LR e só com o GPS do simulador VAZIO: o próximo fixo e a distância até ele
-    vêm do plano (SimBrief ou .PLN), pela posição. Não mexe em CRS, HDG nem desvio."""
-    d["prox_dist"] = d["brg"] = None            # sem rota no GPS, zero não é distância
-    fixos = fixos_da_rota()
-    lat, lon = posicao_graus(d.get("lat"), d.get("lon"))
-    if not fixos or lat is None or d.get("chao"):
+    if not fixos or lat is None:
         return
-    rota = list(fixos)
-    dados = plano["dados"] or {}
-    if fixos is dados.get("fixos") and dados.get("origem_lat") is not None:
+    rota, origem = fixos, plano["dados"] if PLANO_ESCOLHA["tipo"] == "simbrief" else None
+    if origem and origem.get("origem_lat") is not None and origem.get("origem_lon") is not None:
         # a lista do SimBrief começa depois da decolagem: inclui a perna da origem
-        rota.insert(0, {"lat": dados["origem_lat"], "lon": dados.get("origem_lon")})
-    perna = perna_mais_proxima(rota, lat, lon)
-    if perna is None or perna[1] > PONTOS_ROTA_LONGE_NM:
-        return                                  # plano de outro voo: melhor nada do que errado
-    # TOC e TOD não são pontos de curva: vale o fixo de verdade depois deles
-    alvo = next((f for f in rota[perna[0]:] if f.get("lat") is not None
-                 and (f.get("ident") or "").upper() not in ("TOC", "TOD")), None)
-    if alvo is None:
+        rota = [{"lat": origem["origem_lat"], "lon": origem["origem_lon"]}] + fixos
+    perna = perna_atual(rota, lat, lon, d.get("chao"))
+    if perna is None:
         return
-    d["prox_id"] = alvo.get("ident")
-    d["prox_dist"] = distancia_nm(lat, lon, alvo["lat"], alvo["lon"])
+    j, afast, t = perna[0], perna[1], perna[2]
+    if afast > PONTOS_ROTA_LONGE_NM:
+        d["plano_longe"] = afast                # plano de outro voo: vale o GPS
+        if INI["leitor"] is not None:
+            d["crs"] = None                     # A321LR: o GPS dele não serve para girar o HDG
+        return
+    a, b = rota[j - 1], rota[j]
+    dist = distancia_nm(lat, lon, b["lat"], b["lon"])
+    brg = rumo_verdadeiro(lat, lon, b["lat"], b["lon"])
+    crs, xtk = brg, None                        # até o primeiro ponto: direto para ele
+    if j >= 2 and t <= 1:                       # j = 1 é a saída (vetores, SID): não mede desvio
+        xtk = perna[3]
+        # curso da perna aqui onde o avião está: brg - crs = -asen(xtk / dist)
+        if dist > abs(xtk):
+            crs = brg + math.degrees(math.asin(xtk / dist))
+        else:
+            crs = rumo_verdadeiro(a["lat"], a["lon"], b["lat"], b["lon"])
+    elif t > 1 and j == len(rota) - 1:
+        crs = None                              # passou do último ponto
+    decl = declinacao()
+    d["prox_id"], d["prox_dist"] = b.get("ident"), dist
+    d["prox_lat"], d["prox_lon"] = b["lat"], b["lon"]
+    d["restante_plano"] = dist + (b.get("restante_nm") or 0.0)
+    d["xtk_plano"] = xtk
+    d["brg"] = None if decl is None else (brg - decl) % 360
+    d["crs"] = None if decl is None or crs is None else (crs - decl) % 360
+    d["fonte"] = "SimBrief" if PLANO_ESCOLHA["tipo"] == "simbrief" else ".PLN"
     d["prox_pelo_plano"] = True
+
+
+def desvio_do_circulo_maximo(a, b, lat, lon):
+    """Desvio (NM, + = à direita) da linha a -> b. Em pernas longas a linha reta do mapa erra
+    vários NM."""
+    ate = distancia_nm(a["lat"], a["lon"], lat, lon) / 3440.065
+    ang = (rumo_verdadeiro(a["lat"], a["lon"], lat, lon)
+           - rumo_verdadeiro(a["lat"], a["lon"], b["lat"], b["lon"]))
+    return math.asin(math.sin(ate) * math.sin(math.radians(ang))) * 3440.065
+
+
+_declinacao = {"graus": None, "ciclo": 0}
+
+
+def ler_declinacao(aq):
+    """Declinação magnética (graus, leste +) = proa verdadeira - proa magnética, lidas juntas.
+    Muda devagar: basta de vez em quando."""
+    _declinacao["ciclo"] += 1
+    if _declinacao["graus"] is not None and _declinacao["ciclo"] % 50:
+        return
+    verd = de_radianos(ler(aq, "PLANE_HEADING_DEGREES_TRUE"))
+    mag = de_radianos(ler(aq, "PLANE_HEADING_DEGREES_MAGNETIC"))
+    if verd is not None and mag is not None:
+        _declinacao["graus"] = erro_com_sinal(verd, mag)
+
+
+def declinacao():
+    return _declinacao["graus"]
 
 
 def escolher_distancia(d):
     """Calcula a distância por coordenadas e escolhe a fonte usada."""
     if d.get("gps_vazio"):
-        try:
-            proximo_pelo_plano_sem_gps(d)
-        except Exception:
-            pass                                # nunca derruba a leitura
-    elif INI["leitor"] is not None and fixos_da_rota():
-        # A321LR: o GPS aponta para um fixo que não é do plano: não serve para girar o HDG
-        prox = (d.get("prox_id") or "").upper()
-        if not any((f.get("ident") or "").upper() == prox for f in fixos_da_rota()):
-            d["gps_fora_do_plano"], d["crs_gps"], d["crs"] = True, d.get("crs"), None
-    # (24/12/2026) a troca do próximo ponto do GPS pelo do plano foi desligada a pedido do Eric:
-    # a leitura do GPS voltou a ser a de antes. corrigir_proximo_pelo_plano() não é mais chamada.
+        d["prox_dist"] = d["brg"] = None        # sem rota no GPS, zero não é distância
+    antes = dict(d)
+    try:
+        seguir_plano(d)
+    except Exception:                           # nunca derruba a leitura: volta tudo ao GPS
+        d.clear()
+        d.update(antes)
     d["dist_coord"] = None
     if (DESTINO_LAT is not None and DESTINO_LON is not None
             and isinstance(d["lat"], (int, float)) and isinstance(d["lon"], (int, float))):
@@ -461,6 +501,8 @@ def escolher_distancia(d):
     d["dist_plano"] = distancia_pelo_plano(d) if plano["dados"] else None
     pln = PLANO_PLN.get("dados") if PLANO_ESCOLHA["tipo"] in ("pln", "gps") else None
     d["dist_pln"] = distancia_pelo_pln(d, pln) if pln else None
+    if d.get("prox_pelo_plano"):
+        d["dist_plano" if PLANO_ESCOLHA["tipo"] == "simbrief" else "dist_pln"] = d["restante_plano"]
     if not d.get("destino_id") and pln and pln.get("destino"):
         d["destino_id"] = pln["destino"]                 # o A400M não informa o destino ao GPS
     # SimBrief de outro voo não vale: com .PLN de destino diferente, fica o .PLN
@@ -783,6 +825,7 @@ def ler_tudo(aq, forcar_lento=False):
     acel_vert = ler(aq, "ACCELERATION_WORLD_Y") if USAR_ROTACAO else None  # pés/s²
     if REDUZIR_PERTO_WP:  # distância ao waypoint lida todo ciclo (é crítica em 16x)
         lento["brutos"]["prox_dist_m"] = ler(aq, "GPS_WP_DISTANCE")
+    ler_declinacao(aq)
     d = montar_lentas()
     d.update({
         "bank": angulo_de_radianos(bank_bruto),
@@ -1580,34 +1623,12 @@ def limite_por_desvio(xtk):
     return 1
 
 
-def desvio_pelo_plano(d):
-    """Desvio lateral (NM, + = à direita) da perna do plano mais perto do avião, em círculo
-    máximo (em pernas longas a linha reta do mapa erra alguns NM). None sem plano, antes do
-    primeiro fixo, depois do último ou longe demais da rota (plano de outro voo)."""
-    fixos = [f for f in fixos_da_rota() if f.get("lat") is not None and f.get("lon") is not None]
-    lat, lon = posicao_graus(d.get("lat"), d.get("lon"))
-    perna = perna_mais_proxima(fixos, lat, lon)
-    if perna is None:
-        return None
-    j, _, t, xtk = perna
-    if (t < 0 and j == 1) or (t > 1 and j == len(fixos) - 1):
-        return None
-    a, b = fixos[j - 1], fixos[j]
-    if 0 <= t <= 1 and (a["lat"], a["lon"]) != (b["lat"], b["lon"]):
-        ate = distancia_nm(a["lat"], a["lon"], lat, lon) / 3440.065
-        ang = rumo_verdadeiro(a["lat"], a["lon"], lat, lon) - rumo_verdadeiro(a["lat"], a["lon"],
-                                                                              b["lat"], b["lon"])
-        xtk = math.asin(math.sin(ate) * math.sin(math.radians(ang))) * 3440.065
-    return xtk if abs(xtk) <= PONTOS_ROTA_LONGE_NM else None
-
-
 def desvio_lateral(d):
     """Distância (NM) do avião até a linha da perna atual: + = à direita da rota."""
+    if d.get("prox_pelo_plano"):
+        return d.get("xtk_plano")
     if INI["leitor"] is not None:           # A321LR: o GPS do simulador não segue a rota do avião
-        try:
-            return desvio_pelo_plano(d)
-        except Exception:
-            return None
+        return None
     dist, brg, crs = d.get("prox_dist"), d.get("brg"), d.get("crs")
     if not all(isinstance(v, (int, float)) for v in (dist, brg, crs)):
         return None
@@ -2283,6 +2304,8 @@ def estado_para_web(endereco):
     wp_lat = wp_lon = None
     if lat is not None and d.get("brg") is not None and d.get("prox_dist") is not None:
         wp_lat, wp_lon = ponto_a_frente(lat, lon, d["brg"], d["prox_dist"])
+    if d.get("prox_pelo_plano"):
+        wp_lat, wp_lon = d["prox_lat"], d["prox_lon"]
     det = d.get("alvo_det")
     b = efb["brutos"]
     dados_plano = plano["dados"]
@@ -2332,8 +2355,8 @@ def estado_para_web(endereco):
         "wp_id": d.get("prox_id"), "wp_dist": d.get("prox_dist"),
         "wp_tempo": tempo_ate_wp(d) if d else None,
         "modo_hdg": ("parado (AP desligado)" if e.get("em_modo_hdg") is False and d.get("ap_algum") is False
-                     else f"parado (GPS indica {d.get('prox_id') or '?'}, fora do plano)"
-                     if e.get("em_modo_hdg") and d.get("gps_fora_do_plano")
+                     else "parado (avião longe da rota do plano)"
+                     if e.get("em_modo_hdg") and d.get("plano_longe") and d.get("crs") is None
                      else "sem rota no GPS do avião" if e.get("em_modo_hdg") and d.get("gps_vazio")
                      else "parado (AP fora do modo HDG)" if e.get("em_modo_hdg") is False
                      else "automático" if e.get("modo") == "auto" else "manual"),
@@ -2377,7 +2400,7 @@ def plano_do_gps(d, b, lat, lon, wp_lat, wp_lon):
     """O que o GPS do avião sabe da rota: fixo anterior, próximo e destino."""
     ant_lat, ant_lon = posicao_graus(b.get("gps_ant_lat"), b.get("gps_ant_lon"))
     prox_lat, prox_lon = posicao_graus(b.get("gps_prox_lat"), b.get("gps_prox_lon"))
-    if not (isinstance(prox_lat, (int, float)) and (prox_lat or prox_lon)):
+    if d.get("prox_pelo_plano") or not (isinstance(prox_lat, (int, float)) and (prox_lat or prox_lon)):
         prox_lat, prox_lon = wp_lat, wp_lon                 # estimado por rumo e distância
     if not (isinstance(ant_lat, (int, float)) and (ant_lat or ant_lon)):
         ant_lat = ant_lon = None
@@ -2961,7 +2984,7 @@ def main():
             registrar(f"ATENÇÃO: {abs(xtk):.1f} NM à {lado} da rota!", VERMELHO)
             print(f"{datetime.now():%H:%M:%S} DESVIO {xtk:.2f} NM lat={d.get('lat')} lon={d.get('lon')} "
                   f"wp={d.get('prox_id')} dist={d.get('prox_dist')} brg={d.get('brg')} "
-                  f"crs={d.get('crs_gps', d.get('crs'))}", flush=True)
+                  f"crs={d.get('crs')} fonte={d.get('fonte')}", flush=True)
             bipar()
         if (DESVIO_PAUSAR and ALARME_ROTA["ativo"] and not ALARME_ROTA["pausou"]
                 and agora - ALARME_ROTA["desde"] >= DESVIO_PAUSA_S):
@@ -3101,6 +3124,12 @@ def main():
                 except Exception:
                     pass
             anotar_ap(d, e)
+            fonte_rota = ("longe" if d.get("plano_longe") else d.get("fonte") if d.get("prox_pelo_plano")
+                          else "GPS")
+            if fonte_rota != e.get("fonte_rota"):
+                e["fonte_rota"] = fonte_rota
+                registrar(f"Avião a {d['plano_longe']:.0f} NM da rota do plano: usando o GPS." if fonte_rota == "longe"
+                          else f"Seguindo a rota: {fonte_rota}.", AMARELO if fonte_rota == "longe" else CINZA)
             vigiar_ap(d, e)
             vigiar_rota(d, e)
             vigiar_stall(d, e)
