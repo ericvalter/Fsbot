@@ -561,6 +561,7 @@
               <div class="linhad"><span>CRS</span><span id="crs">---</span></div>
               <div class="linhad"><span>Proa / trilha</span><span id="proa">---</span></div>
               <div class="linhad"><span>Próximo WP</span><span id="wp">---</span></div>
+              <div class="linhad"><span>Piloto automático</span><span id="apEst">---</span></div>
               <div class="linhad"><span>Modo HDG</span><span id="modoHdg">---</span></div>
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">
                 <button class="botao" onclick="comando('taxa_manual')" id="btManual">Taxa manual</button>
@@ -1853,6 +1854,8 @@ function desenhar(s) {
     $("crs").textContent = fmt(s.crs, 0, "°") + (s.fonte ? " (" + s.fonte + ")" : "");
     $("proa").textContent = fmt(s.proa, 0, "°") + " / " + fmt(s.trilha, 0, "°");
     $("wp").textContent = s.wp_id ? s.wp_id + " " + fmt(s.wp_dist, 1, " NM") : "---";
+    $("apEst").textContent = s.ap_texto || "---";
+    $("apEst").className = s.ap_ligado ? "ok" : "";
     $("modoHdg").textContent = s.modo_hdg;
     $("btManual").textContent = s.manual ? "Voltar à taxa automática" : "Taxa manual (não acelerar)";
     $("eventos").innerHTML = (s.eventos || []).slice().reverse().map(e => `<div><span class="hora">${esc(e.hora)}</span><span class="${e.cor === "meio" ? "md" : e.cor}">${esc(e.texto)}</span></div>`).join("");

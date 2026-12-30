@@ -47,7 +47,7 @@ import threading
 
 # ---------------- Segundo plano (aberto pelo atalho, sem a janela preta) ----------------
 SEM_JANELA = "--segundo-plano" in sys.argv or sys.stdout is None
-VERSAO = "27/12 · resposta automática ao ATC"     # aparece na tela Voo: confere se a versão nova está rodando
+VERSAO = "30/12 · piloto automático do A321LR"     # aparece na tela Voo: confere se a versão nova está rodando
 ARQUIVO_REGISTRO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flightbag.log")
 
 
@@ -102,6 +102,7 @@ if SEM_JANELA and __name__ == "__main__":
 import efb_dados as efbd
 import dados_decea as decea
 import atc_msfs
+import airbus_inibuilds as ini
 
 from SimConnect import SimConnect, AircraftRequests, AircraftEvents
 
@@ -406,8 +407,39 @@ def corrigir_proximo_pelo_plano(d):
     return d
 
 
+def proximo_pelo_plano_sem_gps(d):
+    """Só no A321LR e só com o GPS do simulador VAZIO: o próximo fixo e a distância até ele
+    vêm do plano (SimBrief ou .PLN), pela posição. Não mexe em CRS, HDG nem desvio."""
+    d["prox_dist"] = d["brg"] = None            # sem rota no GPS, zero não é distância
+    fixos = fixos_da_rota()
+    lat, lon = posicao_graus(d.get("lat"), d.get("lon"))
+    if not fixos or lat is None or d.get("chao"):
+        return
+    rota = list(fixos)
+    dados = plano["dados"] or {}
+    if fixos is dados.get("fixos") and dados.get("origem_lat") is not None:
+        # a lista do SimBrief começa depois da decolagem: inclui a perna da origem
+        rota.insert(0, {"lat": dados["origem_lat"], "lon": dados.get("origem_lon")})
+    perna = perna_mais_proxima(rota, lat, lon)
+    if perna is None or perna[1] > PONTOS_ROTA_LONGE_NM:
+        return                                  # plano de outro voo: melhor nada do que errado
+    # TOC e TOD não são pontos de curva: vale o fixo de verdade depois deles
+    alvo = next((f for f in rota[perna[0]:] if f.get("lat") is not None
+                 and (f.get("ident") or "").upper() not in ("TOC", "TOD")), None)
+    if alvo is None:
+        return
+    d["prox_id"] = alvo.get("ident")
+    d["prox_dist"] = distancia_nm(lat, lon, alvo["lat"], alvo["lon"])
+    d["prox_pelo_plano"] = True
+
+
 def escolher_distancia(d):
     """Calcula a distância por coordenadas e escolhe a fonte usada."""
+    if d.get("gps_vazio"):
+        try:
+            proximo_pelo_plano_sem_gps(d)
+        except Exception:
+            pass                                # nunca derruba a leitura
     # (24/12/2026) a troca do próximo ponto do GPS pelo do plano foi desligada a pedido do Eric:
     # a leitura do GPS voltou a ser a de antes. corrigir_proximo_pelo_plano() não é mais chamada.
     d["dist_coord"] = None
@@ -633,6 +665,7 @@ LEITURAS_LENTAS = [
     ("prox_bruto", "GPS_WP_NEXT_ID"),
 ]
 LENTAS_POR_CICLO = 3
+INI = {"leitor": None}          # leitor das variáveis próprias do avião (A321LR); None nos outros
 lento = {"brutos": {}, "posicao": 0, "nav_obs": None}
 
 
@@ -642,6 +675,8 @@ def atualizar_lentas(aq, todas=False):
         chave, nome = LEITURAS_LENTAS[lento["posicao"]]
         lento["brutos"][chave] = ler(aq, nome)
         lento["posicao"] = (lento["posicao"] + 1) % len(LEITURAS_LENTAS)
+    if INI["leitor"] is not None:
+        INI["leitor"].atualizar(todas)
     if todas or not lento["brutos"].get("gps_drives"):
         lento["nav_obs"] = ler_indexada(aq, "NAV_OBS", 1)
 
@@ -654,6 +689,12 @@ def montar_lentas():
         crs, fonte = de_radianos(b.get("gps_track")), "GPS"
     else:
         crs, fonte = em_graus(lento["nav_obs"]), "NAV1"
+    leitor = INI["leitor"]
+    vazio = leitor is not None and gps_vazio(b)
+    if leitor is not None:
+        # o Airbus não usa o OBS do NAV1 para a rota: ou o GPS tem curso, ou não há CRS
+        # (seguir o OBS giraria o HDG para um rumo sem sentido)
+        crs, fonte = (None, None) if vazio else (de_radianos(b.get("gps_track")), "GPS")
     gs, ete = b.get("gs"), b.get("ete")
     prox_dist, alvo_dist = b.get("prox_dist_m"), b.get("alvo_dist_m")
     ap, chao = b.get("ap_bruto"), b.get("chao_bruto")
@@ -679,15 +720,29 @@ def montar_lentas():
                       if isinstance(alvo_dist, (int, float)) and alvo_dist > 0 else None),
         "ap_bruto": ap,
         "ap": None if ap is None else bool(ap),
-        "ap_algum": algum_ap(b),
+        "ap_algum": algum_ap(b) if leitor is None else leitor.ap_ligado(ap),
+        "gps_vazio": vazio,
         # modo HDG do piloto automático: True/False, ou None se ainda não foi lido
-        "modo_hdg_ap": (None if not isinstance(b.get("ap_hdg_lock"), (int, float))
-                        else b.get("ap_hdg_lock") > 0.5),
+        "modo_hdg_ap": modo_hdg_do_ap(b),
         "rampa": bool(b.get("gsi_valido")) or bool(b.get("ap_gs_hold")),
         "rampa_capturada": bool(b.get("ap_gs_hold")),
         "stall": None if b.get("stall_bruto") is None else bool(b.get("stall_bruto")),
         "chao": None if chao is None else bool(chao),
     }
+
+
+def gps_vazio(b):
+    """True se o GPS padrão do simulador não tem rota (o avião usa só o computador dele)."""
+    dist = b.get("prox_dist_m")
+    return not texto(b.get("prox_bruto")) and not (isinstance(dist, (int, float)) and dist > 0)
+
+
+def modo_hdg_do_ap(b):
+    leitor = INI["leitor"]
+    if leitor is not None and leitor.ap_ligado(None):
+        return leitor.modo_lateral() == "HDG"       # sem certeza do modo: não é HDG
+    v = b.get("ap_hdg_lock")
+    return v > 0.5 if isinstance(v, (int, float)) else None
 
 
 def algum_ap(b):
@@ -1008,6 +1063,11 @@ def girar_ate(aq, inc, dec, alvo, max_rodadas=60):
     O passo por clique não é fixo (pode acelerar), então o ajuste é feito
     por realimentação. Devolve (hdg_final, cliques_dados).
     """
+    if INI["leitor"] is not None:
+        # A321LR: escreve direto no knob do avião; se o HDG não acompanhar, tenta os cliques
+        final = INI["leitor"].girar_hdg(alvo, lambda: em_graus(ler(aq, "AUTOPILOT_HEADING_LOCK_DIR")))
+        if final is not None:
+            return final, 1
     cliques = 0
     atual = em_graus(ler(aq, "AUTOPILOT_HEADING_LOCK_DIR"))
     inicio, sem_progresso = time.time(), 0
@@ -1084,6 +1144,51 @@ def taxa_maxima_para(nome_aviao):
         if trecho.upper() in nome:
             return taxa
     return TAXA_MAXIMA_PADRAO
+
+
+def reconhecer_aviao(aq, sm, e):
+    """Confere qual é o avião (ao conectar e a cada 10 s: dá para trocar de avião sem
+    reconectar). Ajusta a taxa máxima e liga a leitura própria do A321LR."""
+    global TAXA_ALTA
+    titulo = texto(ler(aq, "TITLE"))
+    if "titulo_visto" in e and (not titulo or titulo == e["titulo_visto"]):
+        return
+    nome = " ".join(filter(None, (titulo, texto(ler(aq, "ATC_MODEL")))))
+    e["titulo_visto"] = titulo
+    e["aviao"] = titulo or nome or None
+    TAXA_ALTA = taxa_maxima_para(nome)
+    INI["leitor"] = None
+    if ini.e_inibuilds(nome):
+        INI["leitor"] = ini.Leitor(sm)
+    lento["brutos"].clear()                 # leituras do avião anterior não valem
+    e["ap_armado"], e["ap_visto_desde"], e["ap_off_desde"] = False, None, None
+    SESSAO.update(aviao=e["aviao"], mensagem=f"Conectado: {e['aviao'] or 'avião não identificado'}")
+    registrar(f"Avião: {e['aviao'] or 'não identificado'} -> máximo {TAXA_ALTA}x.", VERDE)
+    if INI["leitor"] is not None:
+        registrar("Airbus iniBuilds: lendo o piloto automático pelas variáveis do próprio avião.", VERDE)
+    print(f"Avião: TITLE={titulo!r} nome={nome!r} leitura iniBuilds={INI['leitor'] is not None}", flush=True)
+
+
+def anotar_ap(d, e):
+    """A321LR: grava no flightbag.log cada mudança dos sinais do piloto automático
+    (junto com os sinais padrão), para corrigir sem precisar de outro diagnóstico."""
+    if INI["leitor"] is None:
+        return
+    b = lento["brutos"]
+    atual = (dict(INI["leitor"].valores),
+             {k: b.get(k) for k in ("ap_bruto", "ap_hdg_lock", "ap_alt_lock", "ap_nav_lock", "gps_drives")},
+             {"gps_vazio": d.get("gps_vazio"), "wp": d.get("prox_id")})
+    if atual != e.get("ap_anotado"):
+        e["ap_anotado"] = atual
+        print(f"{datetime.now():%H:%M:%S} A321LR {atual[0]} | padrão {atual[1]} | {atual[2]}", flush=True)
+
+
+def texto_ap(d):
+    """Estado do piloto automático para a tela Voo."""
+    ligado = d.get("ap_algum")
+    if INI["leitor"] is not None:
+        return INI["leitor"].descricao(ligado)
+    return None if ligado is None else ("LIGADO" if ligado else "DESLIGADO")
 
 
 # ---------------- Painel na tela ----------------
@@ -1734,6 +1839,14 @@ def _pct(v):
     return v if isinstance(v, (int, float)) else None
 
 
+def valor_cabine(chave, chave_ini=None):
+    """Leitura padrão, ou a do próprio avião quando ela está ligada (A321LR)."""
+    padrao = efb["brutos"].get(chave)
+    leitor = INI["leitor"]
+    proprio = leitor.valores.get(chave_ini or chave) if leitor is not None else None
+    return proprio if proprio else padrao
+
+
 def dados_potencia():
     """Manetes, N1 e torque por motor + o nome da posição (pela calibração do usuário)."""
     motores = []
@@ -1763,7 +1876,7 @@ def dados_potencia():
                     posicao = f"abaixo de {min(acima, key=lambda k: marcas[k])}"
                 else:
                     posicao = f"acima de {max(abaixo, key=lambda k: marcas[k])}"
-    at = efb["brutos"].get("autothrottle")
+    at = valor_cabine("autothrottle", "athr")
     return {"motores": motores, "media": media, "posicao": posicao, "marcas": marcas,
             "aviao": chave_aviao(),
             "autothrottle": bool(at) if isinstance(at, (int, float)) else None}
@@ -2149,7 +2262,7 @@ def estado_para_web(endereco):
         "stall_alarme": ALARME_STALL["ativo"],
         "rota_alarme": ALARME_ROTA["ativo"], "rota_xtk": ALARME_ROTA["xtk"],
         "rota_lado": ALARME_ROTA["lado"], "rota_pausou": ALARME_ROTA["ativo"] and ALARME_ROTA["pausou"],
-        "ap_ligado": (ULTIMO.get("d") or {}).get("ap_algum"),
+        "ap_ligado": d.get("ap_algum"), "ap_texto": texto_ap(d),
         "manual": TAXA_MANUAL["sim"],
         "atc": dict(ATC.estado, ligado=bool(ATC_AUTO)),
         "sessao": SESSAO["estado"], "sessao_msg": SESSAO["mensagem"],
@@ -2180,7 +2293,9 @@ def estado_para_web(endereco):
         "fonte": d.get("fonte"), "proa": d.get("proa"), "trilha": d.get("trilha"),
         "wp_id": d.get("prox_id"), "wp_dist": d.get("prox_dist"),
         "wp_tempo": tempo_ate_wp(d) if d else None,
-        "modo_hdg": ("parado (AP fora do modo HDG)" if e.get("em_modo_hdg") is False
+        "modo_hdg": ("parado (AP desligado)" if e.get("em_modo_hdg") is False and d.get("ap_algum") is False
+                     else "sem rota no GPS do avião" if e.get("em_modo_hdg") and d.get("gps_vazio")
+                     else "parado (AP fora do modo HDG)" if e.get("em_modo_hdg") is False
                      else "automático" if e.get("modo") == "auto" else "manual"),
         "alt": d.get("alt"), "vs": d.get("vs"), "gs": d.get("gs"),
         "lat": lat, "lon": lon, "wp_lat": wp_lat, "wp_lon": wp_lon,
@@ -2206,7 +2321,7 @@ def estado_para_web(endereco):
             "potencia": dados_potencia(),
             "voado_nm": (round(DIARIO.voo_atual["distancia_nm"], 1) if DIARIO.voo_atual else None),
             "voado_desde": (DIARIO.voo_atual or {}).get("origem"),
-            "autobrake": b.get("autobrake"), "spoiler_armado": b.get("spoiler_armado"),
+            "autobrake": valor_cabine("autobrake"), "spoiler_armado": valor_cabine("spoiler_armado"),
             "metar_aviao": efbd.metar_do_aviao(b, dia=b.get("dia_zulu")),
             "data_zulu": ([int(b["ano_zulu"]), int(b["mes_zulu"]), int(b["dia_zulu"])]
                           if all(isinstance(b.get(k), (int, float)) and b.get(k)
@@ -2623,10 +2738,6 @@ def main():
     aq = AircraftRequests(sm, _time=50)
     ae = AircraftEvents(sm)
 
-    global TAXA_ALTA
-    nome_aviao = " ".join(filter(None, (texto(ler(aq, "TITLE")),
-                                        texto(ler(aq, "ATC_MODEL")))))
-    TAXA_ALTA = taxa_maxima_para(nome_aviao)
     hdg_inc = ae.find("HEADING_BUG_INC")
     hdg_dec = ae.find("HEADING_BUG_DEC")
     taxa_mais = ae.find("SIM_RATE_INCR")   # dobra a taxa (1→2→4→8→16)
@@ -2666,8 +2777,9 @@ def main():
         "ap_off_desde": None,
     }
     leituras = 0
-    e["aviao"] = texto(ler(aq, "TITLE")) or nome_aviao or None
     registrar("Conectado ao simulador.", VERDE)
+    reconhecer_aviao(aq, sm, e)
+    e["aviao_visto"] = time.time()
     garantir_bases()
     if PLANO_ESCOLHA["tipo"] == "simbrief" and not plano["dados"] and SIMBRIEF_USUARIO:
         threading.Thread(target=obter_plano, args=(True,), daemon=True).start()
@@ -2680,7 +2792,6 @@ def main():
         ligar_coleta()
     else:
         registrar("Tablet desligado (ligue pelo botão na janela).", AMARELO)
-    registrar(f"Avião: {e['aviao'] or 'não identificado'} -> máximo {TAXA_ALTA}x.", VERDE)
 
     def pedir_pausa():
         e["pedido_pausa"] = True
@@ -2932,6 +3043,9 @@ def main():
                     registrar("ESC apertado.", AMARELO)
                     ir_para_1x(ler(aq, "SIMULATION_RATE"), "menu aberto")
 
+            if time.time() - e["aviao_visto"] > 10:
+                e["aviao_visto"] = time.time()
+                reconhecer_aviao(aq, sm, e)
             inicio_leitura = time.time()
             d = escolher_distancia(completar_vs(ler_tudo(aq)))
             e["ciclo"] = time.time() - inicio_leitura
@@ -2943,6 +3057,7 @@ def main():
                     obter_pln()
                 except Exception:
                     pass
+            anotar_ap(d, e)
             vigiar_ap(d, e)
             vigiar_rota(d, e)
             vigiar_stall(d, e)
@@ -3228,6 +3343,7 @@ def main():
                 keyboard.unhook_all_hotkeys()
             except Exception:
                 pass
+        INI["leitor"] = None
         try:
             sm.exit()
         except Exception:
