@@ -5,7 +5,7 @@ Script em Python que se conecta ao MSFS (2020/2024) pelo SimConnect e:
 - **Acelera a simulação conforme a estabilidade do avião**: sobe por etapas
   (1x → 2x → 4x → 8x → 16x) enquanto o avião está estável e cai direto para 2x
   quando ele começa a oscilar. Estabilidade é medida pela *velocidade* de mudança
-  do bank, do pitch e da VS — curvas e subidas firmes não desaceleram.
+  do bank, do pitch e da VS — uma subida firme não desacelera; curvas ficam em 2x.
 - **Mantém o HDG no curso da rota** (para voar com o AP em modo HDG): HDG = CRS +
   interceptação − deriva do vento, girando o knob de HDG (`HEADING_BUG_INC/DEC`).
 - **Reduz a taxa antes de a curva de cada waypoint começar** e só libera quando ela termina.
