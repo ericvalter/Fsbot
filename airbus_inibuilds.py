@@ -72,6 +72,17 @@ class Leitor:
                 if self._falhas[chave] >= FALHAS_PARA_ESQUECER:
                     self.valores[chave] = None
 
+    def ler_ja(self, chave):
+        """Lê uma variável agora, fora do rodízio (None se a leitura se perdeu)."""
+        try:
+            v = self._pedidos[chave].value
+        except Exception:
+            return None
+        if isinstance(v, (int, float)):
+            self.valores[chave], self._falhas[chave] = v, 0
+            return v
+        return None
+
     def ap_ligado(self, mestre_padrao):
         """AP1, AP2 ou o AUTOPILOT_MASTER padrão. None se nada foi lido."""
         sinais = [self.valores.get("ap1"), self.valores.get("ap2"), mestre_padrao]

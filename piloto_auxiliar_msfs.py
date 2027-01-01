@@ -53,7 +53,7 @@ import threading
 
 # ---------------- Segundo plano (aberto pelo atalho, sem a janela preta) ----------------
 SEM_JANELA = "--segundo-plano" in sys.argv or sys.stdout is None
-VERSAO = "01/01-c · pausa o simulador se o piloto automático desligar"     # aparece na tela Voo: confere se a versão nova está rodando
+VERSAO = "01/01-d · pausa mais rápida quando o piloto automático desliga"     # aparece na tela Voo: confere se a versão nova está rodando
 ARQUIVO_REGISTRO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flightbag.log")
 
 
@@ -177,6 +177,7 @@ ESPERA_APOS_TAXA = 0.5          # segundos entre um comando de taxa e outro
 VERIFICAR_AP = True             # alarme (PC e tablet) se o piloto automático desligar em voo;
                                 # na taxa automática também desce para 1x e pausa a aceleração
 AP_PAUSAR = True                # se o piloto automático desligar em voo, também PAUSA o simulador
+AP_CONFIRMA_S = 0.3             # o AP precisa ficar X segundos desligado (ignora piscadas e troca de modo)
 AP_SILENCIO_PERTO_NM = 15       # sem alarme nem pausa a menos de X NM do destino (desligar o AP para pousar)
 AP_PAUSAR_ALTURA_FT = 1500      # não pausa a menos de X pés do solo (pouso fora do destino, decolagem)
 VERIFICAR_ROTA = True           # alarme (PC e tablet) se o avião se afastar muito da rota do GPS
@@ -917,6 +918,37 @@ def modo_hdg_do_ap(b):
     return v > 0.5 if isinstance(v, (int, float)) else None
 
 
+AP_VIVO = {"chave": None}       # último sinal de AP visto ligado: é o primeiro a ser relido
+
+
+def ler_ap_ja(aq):
+    """Piloto automático lido agora, fora do rodízio lento (que demorava alguns segundos).
+    Enquanto ele está ligado custa uma leitura só. None = sem certeza."""
+    leitor, b = INI["leitor"], lento["brutos"]
+    nomes = {"ap_bruto": "AUTOPILOT_MASTER", "ap_hdg_lock": "AUTOPILOT_HEADING_LOCK",
+             "ap_alt_lock": "AUTOPILOT_ALTITUDE_LOCK", "ap_nav_lock": "AUTOPILOT_NAV1_LOCK"}
+    chaves = list(nomes) if leitor is None else ["ap1", "ap2", "ap_bruto"]
+    vivo = AP_VIVO["chave"]
+    if vivo in chaves:
+        chaves.remove(vivo)
+        chaves.insert(0, vivo)
+    lidos = {}
+    for chave in chaves:
+        if chave in nomes:
+            v = ler(aq, nomes[chave])
+            if isinstance(v, (int, float)):
+                b[chave] = v
+        else:
+            v = leitor.ler_ja(chave)
+        if isinstance(v, (int, float)):
+            lidos[chave] = v
+            if v > 0.5:
+                AP_VIVO["chave"] = chave
+                return True
+    # leitura perdida do sinal que estava ligado não pode parecer "desligou"
+    return False if lidos and (vivo not in chaves or vivo in lidos) else None
+
+
 def algum_ap(b):
     """True se qualquer sinal de piloto automático está ligado; None se nenhum foi lido."""
     sinais = [b.get(k) for k in ("ap_bruto", "ap_hdg_lock", "ap_alt_lock", "ap_nav_lock")]
@@ -1235,7 +1267,7 @@ def tempo_para_subir(taxa):
 LIMITE_GIRO_S = 6.0             # tempo máximo girando o knob de HDG de uma vez
 
 
-def girar_ate(aq, inc, dec, alvo, max_rodadas=60):
+def girar_ate(aq, inc, dec, alvo, max_rodadas=60, parar=None):
     """
     Gira o knob de HDG (INC/DEC) até chegar no alvo, conferindo a cada rodada.
     O passo por clique não é fixo (pode acelerar), então o ajuste é feito
@@ -1255,6 +1287,8 @@ def girar_ate(aq, inc, dec, alvo, max_rodadas=60):
         # não segura o programa: para ao desconectar/fechar, no limite de tempo
         # ou se o knob não está respondendo
         if PARAR.is_set() or DESCONECTAR.is_set() or time.time() - inicio > LIMITE_GIRO_S:
+            break
+        if parar is not None and parar():
             break
         erro = erro_com_sinal(alvo, atual)
         if abs(erro) <= PRECISAO:
@@ -1411,7 +1445,7 @@ def reconhecer_aviao(aq, sm, e):
     if ini.e_inibuilds(nome):
         INI["leitor"] = ini.Leitor(sm)
     lento["brutos"].clear()                 # leituras do avião anterior não valem
-    e["ap_armado"], e["ap_visto_desde"], e["ap_off_desde"] = False, None, None
+    e["ap_armado"], e["ap_visto_desde"] = False, None
     if e.get("comandos") is not None:
         e["comandos"].trocar_aviao(nome)
     SESSAO.update(aviao=e["aviao"], mensagem=f"Conectado: {e['aviao'] or 'avião não identificado'}")
@@ -1881,6 +1915,7 @@ AJUSTAVEIS = [
     ("Chegada", "RAMPA_DIST_MAX_NM", "Aceita o sinal de rampa a menos de (NM)", 5, 5, 200, None),
     ("Chegada", "DISTANCIA_RESERVA_NM", "Sem sinal de rampa, para a (NM)", 1, 0, 100, None),
     ("ATC", "ATC_ESPERA_S", "Espera antes de responder ao ATC (s)", 1, 0, 30, None),
+    ("Segurança", "AP_CONFIRMA_S", "AP desligado: confirma por (s) antes de pausar", 0.1, 0, 2, None),
     ("Segurança", "AP_SILENCIO_PERTO_NM", "AP desligado: sem alarme nem pausa a menos de (NM) do destino", 1, 0, 100, None),
     ("Segurança", "AP_PAUSAR_ALTURA_FT", "AP desligado: não pausa abaixo de (pés do solo)", 100, 0, 10000, None),
     ("Segurança", "DESVIO_ALARME_NM", "Alarme se sair da rota mais de (NM)", 0.5, 0.2, 50, None),
@@ -3057,7 +3092,6 @@ def main():
         # vigia do piloto automático
         "ap_visto_desde": None,
         "ap_armado": False,
-        "ap_off_desde": None,
     }
     leituras = 0
     cores = {"ok": VERDE, "meio": AMARELO, "ruim": VERMELHO}
@@ -3137,18 +3171,21 @@ def main():
         """Alarme e pausa do simulador quando o piloto automático desliga em voo
         (só depois de vê-lo ligado 3 s; uma vez por desligamento)."""
         if not (VERIFICAR_AP or AP_PAUSAR):
-            e["ap_armado"], e["ap_visto_desde"], e["ap_off_desde"] = False, None, None
+            e["ap_armado"], e["ap_visto_desde"] = False, None
             return
         agora = time.time()
-        ligado = d.get("ap_algum")
+        ligado = ler_ap_ja(aq)
+        if ligado is None:
+            ligado = d.get("ap_algum")
+        d["ap_algum"] = ligado
         if d.get("chao") or ligado is None:
-            e["ap_armado"], e["ap_visto_desde"], e["ap_off_desde"] = False, None, None
+            e["ap_armado"], e["ap_visto_desde"] = False, None
             return
         if ligado:
             e["ap_visto_desde"] = e["ap_visto_desde"] or agora
             if agora - e["ap_visto_desde"] >= 3:
                 e["ap_armado"] = True
-            e["ap_off_desde"] = None
+            e["ap_ligado_em"] = agora
             if ALARME_AP["ativo"]:
                 ALARME_AP["ativo"] = False
                 registrar("Piloto automático LIGADO de novo.", VERDE)
@@ -3156,33 +3193,72 @@ def main():
         e["ap_visto_desde"] = None
         if not e["ap_armado"]:
             return
-        e["ap_off_desde"] = e["ap_off_desde"] or agora
-        if agora - e["ap_off_desde"] < 1.0:
-            return                                          # ignora piscadas
+        while time.time() - agora < AP_CONFIRMA_S:          # ignora piscadas, sem esperar outro ciclo
+            time.sleep(0.05)
+            if ler_ap_ja(aq) is not False:
+                return
         e["ap_armado"] = False                              # um alarme por desligamento
         dist = d.get("dist_destino")
         if isinstance(dist, (int, float)) and dist < AP_SILENCIO_PERTO_NM:
             registrar(f"Piloto automático desligado a {dist:.0f} NM do destino (sem alarme nem pausa).", CINZA)
             return
-        ALARME_AP.update(ativo=bool(VERIFICAR_AP), desde=agora, pausou=False)
+        # a pausa vem antes de tudo: cada comando de taxa leva 0,3 s com o avião sem piloto automático
+        altura = ler(aq, "PLANE_ALT_ABOVE_GROUND") if AP_PAUSAR else None
+        baixo = isinstance(altura, (int, float)) and altura < AP_PAUSAR_ALTURA_FT
+        pausou, erro = False, None
+        if AP_PAUSAR and not baixo:
+            try:
+                pausar_sim()
+                pausou = True
+            except Exception as ex:
+                erro = ex
+        demora = time.time() - e.get("ap_ligado_em", agora)
+        ALARME_AP.update(ativo=bool(VERIFICAR_AP), desde=agora, pausou=pausou)
         registrar("ATENÇÃO: PILOTO AUTOMÁTICO DESLIGOU!", VERMELHO)
         if VERIFICAR_AP:
             bipar()
-        if not TAXA_MANUAL["sim"]:      # antes da pausa: ao despausar, o simulador volta em 1x
-            ir_para_1x(ler(aq, "SIMULATION_RATE"), "piloto automático desligou")
-        if not AP_PAUSAR:
-            return
-        altura = ler(aq, "PLANE_ALT_ABOVE_GROUND")
-        if isinstance(altura, (int, float)) and altura < AP_PAUSAR_ALTURA_FT:
-            registrar(f"A {altura:.0f} pés do solo: não pausei o simulador.", AMARELO)
-            return
-        try:
-            pausar_sim()
-            ALARME_AP["pausou"] = True
+        if pausou:
             registrar("COMANDO PAUSE_ON: simulador PAUSADO porque o piloto automático desligou. "
                       "Para continuar: tecla Pause ou botão Despausar.", VERMELHO)
-        except Exception as ex:
-            registrar(f"Não consegui pausar o simulador ({ex}).", AMARELO)
+            print(f"{datetime.now():%H:%M:%S} AP desligou: pausa enviada {demora:.1f} s depois da última "
+                  f"leitura com ele ligado (ciclo {e.get('ciclo', 0):.2f} s, taxa {d.get('taxa')})", flush=True)
+        elif baixo:
+            registrar(f"A {altura:.0f} pés do solo: não pausei o simulador.", AMARELO)
+        elif erro is not None:
+            registrar(f"Não consegui pausar o simulador ({erro}).", AMARELO)
+        if not TAXA_MANUAL["sim"]:
+            mexer = not e["pausado"]                        # em pausa da aceleração a taxa é do jogador
+            ir_para_1x(ler(aq, "SIMULATION_RATE"), "piloto automático desligou")
+            if pausou and mexer:
+                # se o simulador ignorar a taxa enquanto está pausado, desce assim que despausar
+                e["conferir_1x"] = {"relogio": ler(aq, "ABSOLUTE_TIME") or 0, "andando": None, "vezes": 0}
+
+    def conferir_1x(d, e):
+        """Depois da pausa por AP desligado: ao despausar, garante que a taxa ficou em 1x."""
+        c = e.get("conferir_1x")
+        if not c:
+            return
+        if not e["pausado"] or TAXA_MANUAL["sim"] or c["vezes"] >= 3:   # o jogador retomou o controle
+            e["conferir_1x"] = None
+            return
+        agora, relogio = time.time(), d.get("tempo_sim")
+        if relogio is None or relogio <= c["relogio"]:
+            c["andando"] = None                             # ainda pausado
+            return
+        c["relogio"] = relogio
+        c["andando"] = c["andando"] or agora
+        if agora - c["andando"] < 0.5:                      # comandos que estavam na fila já valeram
+            return
+        taxa = ler(aq, "SIMULATION_RATE")
+        if isinstance(taxa, (int, float)) and taxa > 1:
+            n = round(math.log2(taxa))
+            for _ in range(n):
+                taxa_menos()
+                time.sleep(0.1)
+            registrar(f"COMANDO SIM_RATE_DECR x{n}: 1x (ao despausar).", AMARELO)
+            c.update(andando=agora, vezes=c["vezes"] + 1)
+        elif taxa is not None:
+            e["conferir_1x"] = None
 
     def vigiar_altitude(d, e):
         """Trocas de altitude e QNH: pedidos da tela e gatilhos por ponto."""
@@ -3410,6 +3486,7 @@ def main():
                 registrar(f"Avião a {d['plano_longe']:.0f} NM da rota do plano: usando o GPS." if fonte_rota == "longe"
                           else f"Seguindo a rota: {fonte_rota}.", AMARELO if fonte_rota == "longe" else CINZA)
             vigiar_ap(d, e)
+            conferir_1x(d, e)
             vigiar_altitude(d, e)
             perto = perto_do_waypoint(d, e)
             vigiar_rota(d, e)
@@ -3566,7 +3643,9 @@ def main():
                         registrar(f"Girando HDG {hdg:.0f}° -> {alvo}° "
                                   f"(CRS {d['alvo_det'][0]:.0f}° {icp:+.0f}° interc. {-der:+.0f}° vento)...")
                         desenhar(e, d, leituras)
-                        final, cliques = girar_ate(aq, hdg_inc, hdg_dec, alvo)
+                        final, cliques = girar_ate(aq, hdg_inc, hdg_dec, alvo,
+                                                   parar=lambda: e["ap_armado"] and ler_ap_ja(aq) is False)
+                        vigiar_ap(d, e)             # o giro pode durar segundos
                         e["ultimo_enviado"] = round(final) if final is not None else alvo
                         e["momento_envio"] = time.time()
                         e["base_pendente"] = True   # pega a referência quando o knob parar
@@ -3681,6 +3760,7 @@ def main():
                     e["estavel_desde"] = None
 
             desenhar(e, d, leituras)
+            vigiar_ap(d, e)                 # de novo no fim do ciclo: metade da demora
             time.sleep(INTERVALO)
     except KeyboardInterrupt:
         print("\nEncerrado.")
