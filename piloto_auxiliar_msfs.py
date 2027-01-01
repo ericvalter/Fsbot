@@ -31,6 +31,9 @@ Faz duas coisas ao mesmo tempo:
 6. ATC (MSFS 2024): lê a janela do ATC e, quando ela espera uma resposta,
    aperta Enter (atc_msfs.py). Pedidos (altitude, pouso...) continuam com você.
 
+7. Altitude e QNH (altitude_qnh.py): a tela troca a altitude selecionada no piloto
+   automático e a pressão do altímetro, na hora ou depois de passar por um ponto.
+
 Requisitos (Windows, MSFS aberto e em voo):
     pip install SimConnect
 """
@@ -47,7 +50,7 @@ import threading
 
 # ---------------- Segundo plano (aberto pelo atalho, sem a janela preta) ----------------
 SEM_JANELA = "--segundo-plano" in sys.argv or sys.stdout is None
-VERSAO = "30/12-c · segue a fonte ativa (SimBrief ou GPS)"     # aparece na tela Voo: confere se a versão nova está rodando
+VERSAO = "01/01-a · altitude e QNH pela tela e por ponto"     # aparece na tela Voo: confere se a versão nova está rodando
 ARQUIVO_REGISTRO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flightbag.log")
 
 
@@ -103,6 +106,7 @@ import efb_dados as efbd
 import dados_decea as decea
 import atc_msfs
 import airbus_inibuilds as ini
+import altitude_qnh
 
 from SimConnect import SimConnect, AircraftRequests, AircraftEvents
 
@@ -452,6 +456,9 @@ def seguir_plano(d):
     d["xtk_plano"] = xtk
     d["brg"] = None if decl is None else (brg - decl) % 360
     d["crs"] = None if decl is None or crs is None else (crs - decl) % 360
+    # posição na rota: índice, em plano_ativo(), do próximo ponto (len = passou do último)
+    k = j - (len(rota) - len(fixos))
+    d["plano_prox_k"] = k + 1 if t > 1 and j == len(rota) - 1 else k
     d["fonte"] = "SimBrief" if PLANO_ESCOLHA["tipo"] == "simbrief" else ".PLN"
     d["prox_pelo_plano"] = True
 
@@ -646,6 +653,62 @@ def definir_ponto_parada(nome):
                        "Confira o nome como aparece na rota.")
     PONTO_PARADA.update(p, modo="ponto", qtd=0, versao=PONTO_PARADA["versao"] + 1)
     return True, f"Vai parar a {PONTO_PARADA_NM:g} NM de {nome} ({p['fonte']})."
+
+
+# ---- Altitude e QNH: na hora ou depois de um ponto ----
+GATILHOS = altitude_qnh.Gatilhos()
+
+
+def passou_pela_rota(d, g):
+    """O ponto do gatilho já ficou para trás na rota ativa? None se ele não está nela (ou se a
+    rota não está sendo seguida): aí vale só a distância até o ponto."""
+    k = d.get("plano_prox_k")
+    if k is None:
+        return None
+    indices = [i for i, f in enumerate(plano_ativo())
+               if (f.get("ident") or "").upper() == g["nome"]
+               and abs(f["lat"] - g["lat"]) < 0.001 and abs(f["lon"] - g["lon"]) < 0.001]
+    return indices[-1] < k if indices else None
+
+
+def ponto_do_gatilho(nome):
+    """Ponto pelo nome: primeiro a rota ativa, depois o próximo ponto do GPS, o resto em achar_ponto."""
+    nome = re.sub(r"[^A-Z0-9]", "", (nome or "").upper())
+    for f in reversed(plano_ativo()):
+        if nome and (f.get("ident") or "").upper() == nome:
+            return {"nome": nome, "lat": f["lat"], "lon": f["lon"]}
+    b = efb["brutos"]
+    if nome and PLANO_ESCOLHA["tipo"] in ("gps", "destino"):
+        lat, lon = posicao_graus(b.get("gps_prox_lat"), b.get("gps_prox_lon"))
+        if nome == (texto(lento["brutos"].get("prox_bruto")) or "").upper() and lat and lon:
+            return {"nome": nome, "lat": lat, "lon": lon}
+    return achar_ponto(nome)
+
+
+def pedir_altitude(corpo):
+    """Pedido da tela: {altitude?, qnh?, ponto?} ou {apagar: id}. Devolve (ok, mensagem)."""
+    if corpo.get("apagar") is not None:
+        ok = GATILHOS.apagar(corpo["apagar"])
+        return ok, "Gatilho apagado." if ok else "Esse gatilho já não existe."
+    alt, qnh, erro = altitude_qnh.validar(corpo.get("altitude"), corpo.get("qnh"))
+    if erro:
+        return False, erro
+    if "ponto" not in corpo:                            # na hora
+        if SESSAO["estado"] != "conectado":
+            return False, "Conecte ao simulador primeiro."
+        PEDIDOS["altitude"].append((alt, qnh))
+        return True, "Enviado: " + altitude_qnh.descrever(alt, qnh)
+    if not str(corpo["ponto"] or "").strip():
+        return False, "Digite o nome do ponto."
+    p = ponto_do_gatilho(str(corpo["ponto"]))
+    if p is None:
+        if not BASE.pronta:
+            garantir_bases()
+        return False, ("Não achei esse ponto na rota nem nos aeroportos. "
+                       "Confira o nome como aparece na tela Rota.")
+    if passou_pela_rota(ULTIMO.get("d") or {}, p):
+        return False, f"O avião já passou por {p['nome']}."
+    return GATILHOS.acrescentar(p, alt, qnh)
 
 
 def distancia_ponto_parada(d):
@@ -1217,6 +1280,8 @@ def reconhecer_aviao(aq, sm, e):
         INI["leitor"] = ini.Leitor(sm)
     lento["brutos"].clear()                 # leituras do avião anterior não valem
     e["ap_armado"], e["ap_visto_desde"], e["ap_off_desde"] = False, None, None
+    if e.get("comandos") is not None:
+        e["comandos"].trocar_aviao(nome)
     SESSAO.update(aviao=e["aviao"], mensagem=f"Conectado: {e['aviao'] or 'avião não identificado'}")
     registrar(f"Avião: {e['aviao'] or 'não identificado'} -> máximo {TAXA_ALTA}x.", VERDE)
     if INI["leitor"] is not None:
@@ -1589,7 +1654,8 @@ SESSAO = {"estado": "desconectado", "mensagem": "Prepare o voo e conecte ao simu
 # plano escolhido antes de conectar: "simbrief", "pln" (arquivo), "destino" (ICAO) ou "gps"
 PLANO_ESCOLHA = {"tipo": "gps", "arquivo": None, "destino": None, "versao": 0}
 PEDIDOS = {"despausar": False, "hdg_auto": False, "alternar_pausa": False, "alternar_manual": False,
-           "acoes": [], "taxa_passos": []}   # taxa_passos: "mais"/"menos" (botões, só na taxa manual)
+           "acoes": [], "taxa_passos": [],
+           "altitude": []}   # altitude: (pés, hPa) pedidos pela tela; taxa_passos: "mais"/"menos" (botões, só na taxa manual)
 # comandos de cabine que o tablet pode mandar (nome no tablet -> evento do simulador, texto)
 ACOES_CABINE = {
     "autobrake_mais": ("INCREASE_AUTOBRAKE_CONTROL", "autobrake +1"),
@@ -1602,6 +1668,7 @@ for _n in range(1, 10):
     ACOES_CABINE[f"atc_{_n}"] = (f"ATC_MENU_{_n}", f"ATC opção {_n}")
 ACOES_CABINE["atc_0"] = ("ATC_MENU_0", "ATC opção 0")
 TAXA_MANUAL = {"sim": False}
+AJUSTE_VISTO = {"alt": None, "qnh": None, "std": None}   # altitude selecionada e altímetro lidos do avião
 ALARME_AP = {"ativo": False, "desde": None}
 ALARME_STALL = {"ativo": False, "desde": None, "ultimo": None}
 ALARME_ROTA = {"ativo": False, "desde": None, "xtk": None, "lado": None, "silenciado": False,
@@ -2392,6 +2459,7 @@ def estado_para_web(endereco):
         },
         "tempo_sim": d.get("tempo_sim"),
         "chao": d.get("chao"),
+        "altitude": dict(AJUSTE_VISTO, gatilhos=GATILHOS.para_web()),
         "eventos": eventos_para_web(),
     }
 
@@ -2620,6 +2688,15 @@ def iniciar_servidor_web():
                     registrar(msg, VERDE)
                 avisar_mudanca()
                 self.responder(200, {"ok": ok, "mensagem": msg, "voo": resumo_voo()})
+            elif self.path == "/api/altitude":
+                try:
+                    ok, msg = pedir_altitude(corpo)
+                except Exception as ex:
+                    ok, msg = False, f"Não consegui: {ex}"
+                if ok and ("ponto" in corpo or "apagar" in corpo):
+                    registrar(msg, VERDE)
+                avisar_mudanca()
+                self.responder(200, {"ok": ok, "mensagem": msg})
             elif self.path == "/api/opcoes":
                 if "taxa_manual" in corpo and bool(corpo["taxa_manual"]) != TAXA_MANUAL["sim"]:
                     if SESSAO["estado"] == "conectado":
@@ -2840,6 +2917,16 @@ def main():
         "ap_off_desde": None,
     }
     leituras = 0
+    cores = {"ok": VERDE, "meio": AMARELO, "ruim": VERMELHO}
+
+    def avisar_ajuste(msg, cor):
+        registrar(msg, cores[cor])
+        print(f"{datetime.now():%H:%M:%S} {msg}", flush=True)
+        if cor == "ruim":
+            bipar()
+
+    PEDIDOS["altitude"].clear()
+    comandos = e["comandos"] = altitude_qnh.Comandos(sm, ae, avisar_ajuste)
     registrar("Conectado ao simulador.", VERDE)
     reconhecer_aviao(aq, sm, e)
     e["aviao_visto"] = time.time()
@@ -2937,6 +3024,34 @@ def main():
         bipar()
         if not TAXA_MANUAL["sim"]:
             ir_para_1x(ler(aq, "SIMULATION_RATE"), "piloto automático desligou")
+
+    def vigiar_altitude(d, e):
+        """Trocas de altitude e QNH: pedidos da tela e gatilhos por ponto."""
+        while PEDIDOS["altitude"]:
+            alt, qnh = PEDIDOS["altitude"].pop(0)
+            comandos.pedir(alt, qnh, "pedido seu")
+        if d.get("chao") is False:
+            e["gat_no_ar"], e["gat_chao_desde"] = True, None
+            lat, lon = posicao_graus(d.get("lat"), d.get("lon"))
+            if isinstance(lat, (int, float)) and isinstance(lon, (int, float)):
+                disparados, longe = GATILHOS.verificar(
+                    lambda g: distancia_nm(lat, lon, g["lat"], g["lon"]),
+                    lambda g: passou_pela_rota(d, g))
+                for g in disparados:
+                    comandos.pedir(g["alt"], g["qnh"], f"passou por {g['nome']}")
+                for g in longe:
+                    avisar_ajuste(f"ATENÇÃO: passou a {g['menor']:.0f} NM de {g['nome']}, longe demais: "
+                                  f"não mudei {altitude_qnh.descrever(g['alt'], g['qnh'])}.", "ruim")
+        elif d.get("chao") and e.get("gat_no_ar"):
+            # pousou (10 s no chão, para ignorar um quique): gatilho esquecido não vale no voo seguinte
+            e["gat_chao_desde"] = e.get("gat_chao_desde") or time.time()
+            if time.time() - e["gat_chao_desde"] > 10:
+                e["gat_no_ar"] = False
+                n = GATILHOS.limpar()
+                if n:
+                    registrar(f"Pouso: {n} gatilho(s) de altitude/QNH que sobraram foram apagados.", AMARELO)
+        comandos.ciclo()
+        AJUSTE_VISTO.update(alt=comandos.alt, qnh=comandos.qnh, std=comandos.std)
 
     def vigiar_stall(d, e):
         """Aviso de stall do simulador: alarme na hora e 1x; some 3 s depois do aviso acabar."""
@@ -3131,6 +3246,7 @@ def main():
                 registrar(f"Avião a {d['plano_longe']:.0f} NM da rota do plano: usando o GPS." if fonte_rota == "longe"
                           else f"Seguindo a rota: {fonte_rota}.", AMARELO if fonte_rota == "longe" else CINZA)
             vigiar_ap(d, e)
+            vigiar_altitude(d, e)
             vigiar_rota(d, e)
             vigiar_stall(d, e)
             lat_g, lon_g = posicao_graus(d.get("lat"), d.get("lon"))
@@ -3421,6 +3537,7 @@ def main():
         except Exception:
             pass
         ULTIMO["d"], ULTIMO["e"], ULTIMO["painel"] = None, None, None
+        AJUSTE_VISTO.update(alt=None, qnh=None, std=None)
         registrar("Desconectado do simulador.", AMARELO)
 
 

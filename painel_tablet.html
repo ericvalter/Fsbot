@@ -206,6 +206,12 @@
   .passo-resumo { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: rgba(43,179,163,.1); border: 1px solid rgba(43,179,163,.35); font-size: 14px; }
   .linha-form { display: flex; gap: 8px; margin: 6px 0; }
   .linha-form input { flex: 1; }
+  .altq-agora { margin: 4px 0; }
+  .altq-linha { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin: 8px 0; }
+  .altq-linha label { flex: 1 1 110px; min-width: 0; font-size: 12px; color: var(--fraco); }
+  .altq-linha input { display: block; width: 100%; min-height: 44px; margin-top: 3px; box-sizing: border-box; }
+  .altq-linha .botao, .altq-item .botao { min-height: 44px; }
+  .altq-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid var(--borda); }
   .lista-pln { display: flex; flex-direction: column; gap: 6px; max-height: 300px; overflow: auto; }
   .lista-pln .item { cursor: pointer; }
   .lista-pln .item.escolhido { outline: 2px solid var(--ac, #2bb3a3); }
@@ -345,6 +351,7 @@
             <div class="cartao"><h3>Chegada</h3><div class="gr" id="inEta">---</div><div class="dica" id="inEtaInfo"></div></div>
             <div class="cartao"><h3>Vento</h3><div class="gr" id="inVento">---</div><div class="dica" id="inTemp"></div></div>
             <div class="cartao"><h3>Estabilidade</h3><div class="gr" id="inSit">---</div><div class="dica" id="inSitInfo"></div></div>
+            <div class="cartao altq-caixa" data-p="i" style="grid-column:1/-1"></div>
             <div class="cartao" style="grid-column:1/-1"><h3>Rádio ATC</h3>
               <label class="chave"><input type="checkbox" id="atcAuto" onchange="atcLigar(this.checked)"><span></span>
                 <div><b>Responder sozinho</b><div class="dica" id="atcSit">---</div></div></label>
@@ -372,6 +379,7 @@
         <div class="dividido" id="dividido">
           <div class="lista" id="planoLista"><div class="erro" id="planoErro"></div>
             <div class="cartao parada-caixa" data-p="r" style="margin:6px 0;padding:8px 12px"></div>
+            <div class="cartao altq-caixa" data-p="r" style="margin:6px 0;padding:8px 12px"></div>
             <div id="planoConteudo"></div></div>
           <div class="divisor"><button onclick="modoDivisao('so-lista')">só rota</button><button onclick="modoDivisao('')">rota + mapa</button><button onclick="modoDivisao('so-mapa')">só mapa</button></div>
           <div class="slot" id="slotPlano"></div>
@@ -1169,6 +1177,51 @@ function desenharParada(pp, s) {
       : "";
   });
 }
+/* ===== altitude selecionada no AP e QNH: na hora ou depois de um ponto (telas Início e Rota) ===== */
+function montarAltq() {
+  document.querySelectorAll(".altq-caixa").forEach(c => {
+    const p = c.dataset.p;
+    c.innerHTML = `<h3>Altitude e QNH</h3>
+      <div class="altq-agora">No avião: altitude <b id="${p}AltAgora">---</b> · altímetro <b id="${p}QnhAgora">---</b></div>
+      <div class="altq-linha">
+        <label>Altitude (pés)<input id="${p}AltVal" type="number" inputmode="numeric" min="100" max="49000" step="100" placeholder="ex.: 8000"></label>
+        <label>QNH (hPa ou inHg)<input id="${p}QnhVal" type="text" inputmode="decimal" placeholder="1013 ou 29.92" autocomplete="off"></label>
+        <button class="botao" onclick="altqLocal('${p}')">QNH local</button></div>
+      <div class="altq-linha">
+        <button class="botao ac" onclick="altqEnviar('${p}')">Mudar agora</button>
+        <label>ou depois de passar por<input id="${p}AltPonto" type="text" list="altqPontos" placeholder="ponto da rota" autocomplete="off" style="text-transform:uppercase"></label>
+        <button class="botao ac" onclick="altqEnviar('${p}', true)">Programar</button></div>
+      <div id="${p}AltLista"></div>
+      <div class="dica">Preencha um dos dois ou ambos. Isto só gira o seletor de altitude: para subir ou descer, o piloto automático precisa estar num modo de subida ou descida.</div>`;
+  });
+}
+function altqLocal(p) {
+  const q = estado && estado.efb ? estado.efb.pressao : null;
+  if (!num(q)) { aviso("Ainda sem a pressão local do simulador"); return; }
+  $(p + "QnhVal").value = Math.round(q);
+}
+async function altqPost(corpo) {
+  try { const j = await (await fetch("/api/altitude", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(corpo) })).json(); aviso(j.mensagem); return j.ok; } catch (e) { aviso("Sem resposta do PC"); return false; }
+}
+async function altqEnviar(p, noPonto) {
+  const corpo = { altitude: $(p + "AltVal").value, qnh: $(p + "QnhVal").value };
+  if (noPonto) corpo.ponto = $(p + "AltPonto").value.trim();
+  if (await altqPost(corpo)) [p + "AltVal", p + "QnhVal", p + "AltPonto"].forEach(i => { $(i).value = ""; $(i).blur(); });
+}
+document.body.insertAdjacentHTML("beforeend", `<datalist id="altqPontos"></datalist>`);
+montarAltq();
+function desenharAltq(p, s) {
+  const a = s.altitude || {}, lista = a.gatilhos || [];
+  $(p + "AltAgora").textContent = fmt(a.alt, 0, " pés");
+  $(p + "QnhAgora").textContent = a.std ? "STD" : num(a.qnh) ? `${a.qnh.toFixed(0)} hPa (${(a.qnh / 33.8639).toFixed(2)})` : "---";
+  const h = lista.map(g => `<div class="altq-item"><span>Depois de <b>${esc(g.nome)}</b>: ${[num(g.alt) ? g.alt + " pés" : "", num(g.qnh) ? "QNH " + g.qnh.toFixed(0) : ""].filter(Boolean).join(" e ")}
+    <span class="dica">${num(g.dist) ? "a " + fmt(g.dist, 0, " NM") : ""}</span></span><button class="botao" onclick="altqPost({apagar:${+g.id}})">Apagar</button></div>`).join("");
+  const el = $(p + "AltLista"); if (el._h !== h) { el._h = h; el.innerHTML = h; }
+  /* sugestões: os pontos da rota mostrada */
+  const nomes = [...new Set(((planoAtual || planoSimbrief || {}).fixos || []).map(f => f.ident).filter(Boolean))], o = nomes.map(n => `<option value="${esc(n)}">`).join("");
+  const dl = $("altqPontos"); if (dl._h !== o) { dl._h = o; dl.innerHTML = o; }
+}
 async function vOpcao(corpo) {
   try { const j = await (await fetch("/api/opcoes", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(corpo) })).json(); voo = j.voo; desenharVoo(); } catch (e) { aviso("Sem resposta do PC"); }
@@ -1801,7 +1854,7 @@ function desenhar(s) {
     $("inTemp").textContent = num(f.temp) ? f.temp.toFixed(0) + " °C · " + fmt(f.pressao, 0, " hPa") : "";
     $("inSit").textContent = { estavel: "Estável", instavel: "Instável", pausado: "Pausado", manual: "Taxa manual" }[s.situacao_tipo] || "Intermediária";
     $("inSit").className = "gr " + ({ estavel: "ok", instavel: "ruim" }[s.situacao_tipo] || "md");
-    desenharAtc(s);
+    desenharAtc(s); desenharAltq("i", s);
     $("inSitInfo").textContent = s.situacao_tipo === "instavel" ? s.situacao : (s.falta || []).slice(0, 2).join(" · ");
   }
   if (telaAtual === "mapa" || telaAtual === "plano") {
@@ -1816,6 +1869,7 @@ function desenhar(s) {
     const g = s.gps || {}, chave = [g.ant_id, g.prox_id, g.destino, Math.round((g.prox_dist || 0) * 10), Math.round(g.dist_destino || 0)].join(":");
     if (chave !== desenhar._chave) { desenhar._chave = chave; desenharPlanoGps(); }
   }
+  if (telaAtual === "plano") desenharAltq("r", s);
   if (telaAtual === "plano" && planoAtual) {
     const chave = s.plano_indice + ":" + Math.round((s.dist || 0) * 2);
     if (chave !== desenhar._chave) { desenhar._chave = chave; const y = $("planoLista").scrollTop; desenharPlano(); $("planoLista").scrollTop = y; }
