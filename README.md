@@ -63,6 +63,12 @@ faixa vermelha na janela e no tablet, com bipes, até você tocar em "ciente"; n
 automática o script também desce para 1x e pausa a aceleração. Não alarma no chão nem
 a menos de `AP_SILENCIO_PERTO_NM` (15 NM) do destino, onde é normal desligar para pousar.
 
+**Pausa quando o piloto automático desliga** (`AP_PAUSAR`): nessa mesma situação o script
+também **pausa o simulador**. Liga e desliga em *Voo > Opções > Pausar se o piloto automático
+desligar*. Não pausa a menos de `AP_PAUSAR_ALTURA_FT` (1500 pés) do solo; esse limite e o de
+15 NM mudam em *Mais ajustes*. Para continuar: tecla Pause ou o botão Despausar. Pausa uma
+vez por desligamento: despausando com o AP desligado, você voa na mão sem nova pausa.
+
 **A321LR (MSFS 2024)**: o piloto automático é lido pelas variáveis do próprio avião
 (`airbus_inibuilds.py`). A tela *Voo* mostra "Piloto automático: LIGADO (AP1, NAV)".
 Nesse avião, o desvio da rota só é medido com o SimBrief ou um .PLN ativo.

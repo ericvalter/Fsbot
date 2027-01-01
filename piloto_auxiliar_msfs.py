@@ -34,6 +34,9 @@ Faz duas coisas ao mesmo tempo:
 7. Altitude e QNH (altitude_qnh.py): a tela troca a altitude selecionada no piloto
    automático e a pressão do altímetro, na hora ou depois de passar por um ponto.
 
+8. Piloto automático desligou em voo: alarme, 1x e PAUSA o simulador (AP_PAUSAR; chave
+   na tela Voo). Não pausa perto do destino nem perto do chão, para não atrapalhar o pouso.
+
 Requisitos (Windows, MSFS aberto e em voo):
     pip install SimConnect
 """
@@ -50,7 +53,7 @@ import threading
 
 # ---------------- Segundo plano (aberto pelo atalho, sem a janela preta) ----------------
 SEM_JANELA = "--segundo-plano" in sys.argv or sys.stdout is None
-VERSAO = "01/01-b · reduz a taxa antes de a curva começar"     # aparece na tela Voo: confere se a versão nova está rodando
+VERSAO = "01/01-c · pausa o simulador se o piloto automático desligar"     # aparece na tela Voo: confere se a versão nova está rodando
 ARQUIVO_REGISTRO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flightbag.log")
 
 
@@ -173,7 +176,9 @@ TEMPO_ESTAVEL_PARA_SUBIR = 0.5  # segundos estável antes de subir cada degrau
 ESPERA_APOS_TAXA = 0.5          # segundos entre um comando de taxa e outro
 VERIFICAR_AP = True             # alarme (PC e tablet) se o piloto automático desligar em voo;
                                 # na taxa automática também desce para 1x e pausa a aceleração
-AP_SILENCIO_PERTO_NM = 15       # sem alarme a menos de X NM do destino (desligar o AP para pousar)
+AP_PAUSAR = True                # se o piloto automático desligar em voo, também PAUSA o simulador
+AP_SILENCIO_PERTO_NM = 15       # sem alarme nem pausa a menos de X NM do destino (desligar o AP para pousar)
+AP_PAUSAR_ALTURA_FT = 1500      # não pausa a menos de X pés do solo (pouso fora do destino, decolagem)
 VERIFICAR_ROTA = True           # alarme (PC e tablet) se o avião se afastar muito da rota do GPS
 DESVIO_ALARME_NM = 2.0          # distância lateral da rota (NM) que dispara o alarme
 DESVIO_ALARME_S = 10            # precisa ficar fora por X segundos seguidos
@@ -1493,7 +1498,7 @@ def desenhar(e, d, leituras):
 
     # --- HDG ---
     L.append(f"{NEGRITO} HDG / CRS{RESET}")
-    L.append(f"   CRS  ({d['fonte']:<4}) : {fmt(d['crs'])}")
+    L.append(f"   CRS  ({d['fonte'] or '---':<4}) : {fmt(d['crs'])}")
     L.append(f"   HDG bug     : {fmt(d['hdg'])}")
     L.append(f"   Proa atual  : {fmt(d['proa'])}")
     det = d.get("alvo_det")
@@ -1797,7 +1802,7 @@ for _n in range(1, 10):
 ACOES_CABINE["atc_0"] = ("ATC_MENU_0", "ATC opção 0")
 TAXA_MANUAL = {"sim": False}
 AJUSTE_VISTO = {"alt": None, "qnh": None, "std": None}   # altitude selecionada e altímetro lidos do avião
-ALARME_AP = {"ativo": False, "desde": None}
+ALARME_AP = {"ativo": False, "desde": None, "pausou": False}
 ALARME_STALL = {"ativo": False, "desde": None, "ultimo": None}
 ALARME_ROTA = {"ativo": False, "desde": None, "xtk": None, "lado": None, "silenciado": False,
                "pausou": False}
@@ -1876,6 +1881,8 @@ AJUSTAVEIS = [
     ("Chegada", "RAMPA_DIST_MAX_NM", "Aceita o sinal de rampa a menos de (NM)", 5, 5, 200, None),
     ("Chegada", "DISTANCIA_RESERVA_NM", "Sem sinal de rampa, para a (NM)", 1, 0, 100, None),
     ("ATC", "ATC_ESPERA_S", "Espera antes de responder ao ATC (s)", 1, 0, 30, None),
+    ("Segurança", "AP_SILENCIO_PERTO_NM", "AP desligado: sem alarme nem pausa a menos de (NM) do destino", 1, 0, 100, None),
+    ("Segurança", "AP_PAUSAR_ALTURA_FT", "AP desligado: não pausa abaixo de (pés do solo)", 100, 0, 10000, None),
     ("Segurança", "DESVIO_ALARME_NM", "Alarme se sair da rota mais de (NM)", 0.5, 0.2, 50, None),
     ("Segurança", "DESVIO_PAUSA_S", "Pausa o MSFS após X s de alarme de rota", 10, 10, 3600, None),
 ]
@@ -1888,6 +1895,7 @@ BOOLEANOS = [
     ("Rota (modo HDG)", "REDUZIR_PERTO_WP", "Reduzir a taxa perto do waypoint"),
     ("Aceleração", "EXIGIR_AP", "Só acelerar com o piloto automático ligado"),
     ("Segurança", "VERIFICAR_AP", "Alarme se o piloto automático desligar"),
+    ("Segurança", "AP_PAUSAR", "Pausar o MSFS se o piloto automático desligar"),
     ("Segurança", "VERIFICAR_ROTA", "Alarme se desviar muito da rota"),
     ("Segurança", "VERIFICAR_STALL", "Alarme de stall (desce para 1x)"),
     ("Segurança", "REDUZIR_POR_DESVIO", "Reduzir a taxa conforme o desvio da rota"),
@@ -2516,6 +2524,7 @@ def estado_para_web(endereco):
         "aviao": e.get("aviao"),
         "pausado": pausado,
         "ap_alarme": ALARME_AP["ativo"], "ap_desde": ALARME_AP["desde"],
+        "ap_pausou": ALARME_AP["ativo"] and ALARME_AP["pausou"],
         "stall_alarme": ALARME_STALL["ativo"],
         "rota_alarme": ALARME_ROTA["ativo"], "rota_xtk": ALARME_ROTA["xtk"],
         "rota_lado": ALARME_ROTA["lado"], "rota_pausou": ALARME_ROTA["ativo"] and ALARME_ROTA["pausou"],
@@ -2765,7 +2774,7 @@ def iniciar_servidor_web():
                 self.responder(500, {"erro": str(ex)})
 
         def do_POST(self):
-            global SIMBRIEF_USUARIO, AISWEB_CHAVE, AISWEB_SENHA, CARTO_CHAVE, REDUZIR_POR_DESVIO, DESVIO_PAUSAR, ATC_AUTO
+            global SIMBRIEF_USUARIO, AISWEB_CHAVE, AISWEB_SENHA, CARTO_CHAVE, REDUZIR_POR_DESVIO, DESVIO_PAUSAR, ATC_AUTO, AP_PAUSAR
             try:
                 tamanho = int(self.headers.get("Content-Length") or 0)
                 corpo = json.loads(self.rfile.read(tamanho) or b"{}")
@@ -2839,6 +2848,11 @@ def iniciar_servidor_web():
                     registrar("Desaceleração por desvio de rota " +
                               ("LIGADA." if REDUZIR_POR_DESVIO else "DESLIGADA (o alarme continua)."),
                               VERDE if REDUZIR_POR_DESVIO else AMARELO)
+                if "ap_pausar" in corpo:
+                    AP_PAUSAR = bool(corpo["ap_pausar"])
+                    registrar("Pausar o simulador se o piloto automático desligar: " +
+                              ("LIGADO." if AP_PAUSAR else "DESLIGADO."),
+                              VERDE if AP_PAUSAR else AMARELO)
                 if "atc_auto" in corpo:
                     ATC_AUTO = bool(corpo["atc_auto"])
                     registrar("Resposta automática ao ATC " + ("LIGADA." if ATC_AUTO else "DESLIGADA."),
@@ -3120,8 +3134,10 @@ def main():
         registrar(f"HDG automático de novo ({motivo}).", VERDE)
 
     def vigiar_ap(d, e):
-        """Alarme quando o piloto automático desliga em voo (só depois de vê-lo ligado 3 s)."""
-        if not VERIFICAR_AP:
+        """Alarme e pausa do simulador quando o piloto automático desliga em voo
+        (só depois de vê-lo ligado 3 s; uma vez por desligamento)."""
+        if not (VERIFICAR_AP or AP_PAUSAR):
+            e["ap_armado"], e["ap_visto_desde"], e["ap_off_desde"] = False, None, None
             return
         agora = time.time()
         ligado = d.get("ap_algum")
@@ -3146,13 +3162,27 @@ def main():
         e["ap_armado"] = False                              # um alarme por desligamento
         dist = d.get("dist_destino")
         if isinstance(dist, (int, float)) and dist < AP_SILENCIO_PERTO_NM:
-            registrar(f"Piloto automático desligado a {dist:.0f} NM do destino (sem alarme).", CINZA)
+            registrar(f"Piloto automático desligado a {dist:.0f} NM do destino (sem alarme nem pausa).", CINZA)
             return
-        ALARME_AP.update(ativo=True, desde=agora)
+        ALARME_AP.update(ativo=bool(VERIFICAR_AP), desde=agora, pausou=False)
         registrar("ATENÇÃO: PILOTO AUTOMÁTICO DESLIGOU!", VERMELHO)
-        bipar()
-        if not TAXA_MANUAL["sim"]:
+        if VERIFICAR_AP:
+            bipar()
+        if not TAXA_MANUAL["sim"]:      # antes da pausa: ao despausar, o simulador volta em 1x
             ir_para_1x(ler(aq, "SIMULATION_RATE"), "piloto automático desligou")
+        if not AP_PAUSAR:
+            return
+        altura = ler(aq, "PLANE_ALT_ABOVE_GROUND")
+        if isinstance(altura, (int, float)) and altura < AP_PAUSAR_ALTURA_FT:
+            registrar(f"A {altura:.0f} pés do solo: não pausei o simulador.", AMARELO)
+            return
+        try:
+            pausar_sim()
+            ALARME_AP["pausou"] = True
+            registrar("COMANDO PAUSE_ON: simulador PAUSADO porque o piloto automático desligou. "
+                      "Para continuar: tecla Pause ou botão Despausar.", VERMELHO)
+        except Exception as ex:
+            registrar(f"Não consegui pausar o simulador ({ex}).", AMARELO)
 
     def vigiar_altitude(d, e):
         """Trocas de altitude e QNH: pedidos da tela e gatilhos por ponto."""
@@ -3346,6 +3376,7 @@ def main():
             if PEDIDOS["despausar"]:
                 PEDIDOS["despausar"] = False
                 despausar_sim()
+                ALARME_AP["pausou"] = False
                 registrar("COMANDO PAUSE_OFF: simulador despausado "
                           "(aceleração continua parada; P para retomar).", VERDE)
 
@@ -3870,7 +3901,8 @@ def resumo_voo():
                    "reserva": DISTANCIA_RESERVA_NM},
         "base_pronta": BASE.pronta,
         "opcoes": {"taxa_manual": TAXA_MANUAL["sim"], "coleta": bool(USAR_WEB),
-                   "verificar_ap": VERIFICAR_AP, "verificar_rota": VERIFICAR_ROTA,
+                   "verificar_ap": VERIFICAR_AP, "ap_pausar": bool(AP_PAUSAR),
+                   "verificar_rota": VERIFICAR_ROTA,
                    "verificar_stall": VERIFICAR_STALL,
                    "desacelerar_desvio": bool(REDUZIR_POR_DESVIO or DESVIO_PAUSAR)},
         "endereco": ULTIMO.get("endereco_web"),

@@ -307,6 +307,8 @@
                 <div><b>Acelerar automaticamente</b><div class="dica">O programa sobe e desce a taxa conforme a estabilidade</div></div></label>
               <label class="chave"><input type="checkbox" id="vDesvio" onchange="vOpcao({desacelerar_desvio: this.checked})"><span></span>
                 <div><b>Desacelerar por desvio de rota</b><div class="dica">Fora da rota, reduz a taxa e pausa o MSFS se continuar (o alarme não muda)</div></div></label>
+              <label class="chave"><input type="checkbox" id="vApPausar" onchange="vOpcao({ap_pausar: this.checked})"><span></span>
+                <div><b>Pausar se o piloto automático desligar</b><div class="dica">Pausa o MSFS em voo. Perto do destino ou do chão não pausa, para você pousar</div></div></label>
               <label class="chave"><input type="checkbox" id="vColeta" onchange="vOpcao({coleta: this.checked})"><span></span>
                 <div><b>Informações para o tablet</b><div class="dica">Clima, combustível, rádios, potência…</div></div></label>
               <div class="dica" style="margin-top:6px" id="vAlarmes"></div>
@@ -1296,7 +1298,7 @@ function desenharVoo() {
   $("vResumo").innerHTML = `Plano deste voo: <b>${esc(r)}</b>`;
   $("vOk1").textContent = (e.tipo === "simbrief" && !voo.simbrief.carregado) ? "" : "✓ escolhido";
   desenharParada(voo.parada, estado);
-  $("vAuto").checked = !voo.opcoes.taxa_manual; $("vColeta").checked = voo.opcoes.coleta; $("vDesvio").checked = !!voo.opcoes.desacelerar_desvio;
+  $("vAuto").checked = !voo.opcoes.taxa_manual; $("vColeta").checked = voo.opcoes.coleta; $("vDesvio").checked = !!voo.opcoes.desacelerar_desvio; $("vApPausar").checked = !!voo.opcoes.ap_pausar;
   const al = [voo.opcoes.verificar_ap && "piloto automático", voo.opcoes.verificar_rota && "desvio da rota", voo.opcoes.verificar_stall && "stall"].filter(Boolean);
   $("vAlarmes").textContent = al.length ? "Alarmes ligados: " + al.join(", ") + "." : "Alarmes desligados.";
   $("vEndereco").textContent = (voo.endereco ? "Tablet: " + voo.endereco + " · " : "") + "Versão " + (voo.versao || "antiga");
@@ -1800,7 +1802,7 @@ function desenhar(s) {
   if (s.plano_escolha && s.plano_escolha.versao !== vEscolhaVista && vEscolhaVista !== null) carregarVoo();
   const avisos = [];
   if (s.stall_alarme) avisos.push("STALL!");
-  if (s.ap_alarme) avisos.push("PILOTO AUTOMÁTICO DESLIGOU");
+  if (s.ap_alarme) avisos.push("PILOTO AUTOMÁTICO DESLIGOU" + (s.ap_pausou ? " — SIMULADOR PAUSADO" : ""));
   if (s.rota_alarme && num(s.rota_xtk)) avisos.push(`${Math.abs(s.rota_xtk).toFixed(1)} NM À ${(s.rota_lado || "").toUpperCase()} DA ROTA`
     + (s.rota_pausou ? " — SIMULADOR PAUSADO" : ""));
   $("alarmeTxt").textContent = "⚠ " + avisos.join("  ·  ");
