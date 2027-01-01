@@ -50,7 +50,7 @@ import threading
 
 # ---------------- Segundo plano (aberto pelo atalho, sem a janela preta) ----------------
 SEM_JANELA = "--segundo-plano" in sys.argv or sys.stdout is None
-VERSAO = "01/01-a · altitude e QNH pela tela e por ponto"     # aparece na tela Voo: confere se a versão nova está rodando
+VERSAO = "01/01-b · reduz a taxa antes de a curva começar"     # aparece na tela Voo: confere se a versão nova está rodando
 ARQUIVO_REGISTRO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flightbag.log")
 
 
@@ -144,8 +144,17 @@ SEM_INTERCEPTO_ULTIMOS_S = 60   # s de voo antes do WP: só mantém o curso (sem
 
 # Perto do waypoint: limita a aceleração para a curva acontecer na hora certa
 REDUZIR_PERTO_WP = True
-TEMPO_ANTES_WP = 90             # segundos de voo até o próximo waypoint
+TEMPO_ANTES_WP = 90             # segundos de voo antes do INÍCIO da curva do waypoint
+REACAO_TAXA_S = 10              # segundos REAIS de antecedência: 90 s de voo passam em 6 s a 16x
 TAXA_PERTO_WP = 2               # taxa máxima nesse trecho
+BANK_CURVA = 25.0               # graus: inclinação suposta para calcular onde a curva começa
+CURVA_SUPOSTA = 90.0            # graus: curva suposta quando a rota não diz (fonte GPS)
+CURVA_MAX_CALC = 120.0          # graus: curvas mais fechadas contam como esta
+ATRASO_CURVA_S = 10             # s de voo: girar o knob e inclinar (antecipa o HDG na curva)
+BANK_EM_CURVA = 15.0            # graus: acima disso há curva em andamento, limita a TAXA_CURVA
+CURVA_ALINHADA = 10.0           # graus: trilha a menos disso do curso novo = curva terminada
+CURVA_FIRME_S = 10              # s de voo reto e alinhado antes de liberar a taxa
+CURVA_ESPERA_MAX_S = 240        # s de voo: não segura a taxa por mais que isso depois do waypoint
 SO_EM_MODO_HDG = True           # só mexe no HDG se o piloto automático estiver no modo HDG
 CURVA_GRANDE = 3.0              # graus: acima disso, reduz para 2x antes de girar o HDG
 # Obs.: o knob anda de 1 em 1 grau, então HDG - CRS pode ficar até 0,5°.
@@ -396,7 +405,7 @@ def perna_atual(rota, lat, lon, no_chao):
     se cruza ou passa duas vezes no mesmo lugar, não pula para a outra parte."""
     chave = [(f["lat"], f["lon"]) for f in rota]
     if _seguindo["rota"] != chave:
-        _seguindo.update(rota=chave, perna=1 if no_chao else None)
+        _seguindo.update(rota=chave, perna=1 if no_chao else None, virando=None)
     k = _seguindo["perna"]
     achada = perna_mais_proxima(rota, lat, lon)
     if k is not None and achada is not None:
@@ -457,10 +466,51 @@ def seguir_plano(d):
     d["brg"] = None if decl is None else (brg - decl) % 360
     d["crs"] = None if decl is None or crs is None else (crs - decl) % 360
     # posição na rota: índice, em plano_ativo(), do próximo ponto (len = passou do último)
+    preparar_curva(d, rota, j, dist, xtk, decl)
     k = j - (len(rota) - len(fixos))
     d["plano_prox_k"] = k + 1 if t > 1 and j == len(rota) - 1 else k
     d["fonte"] = "SimBrief" if PLANO_ESCOLHA["tipo"] == "simbrief" else ".PLN"
     d["prox_pelo_plano"] = True
+
+
+def curva_no_fixo(rota, i):
+    """Graus que a rota vira no fixo i (+ = direita). None se não há perna antes ou depois dele."""
+    if not 0 < i < len(rota) - 1:
+        return None
+    a, b, c = rota[i - 1], rota[i], rota[i + 1]
+    if (a["lat"], a["lon"]) == (b["lat"], b["lon"]) or (b["lat"], b["lon"]) == (c["lat"], c["lon"]):
+        return None
+    chegada = rumo_verdadeiro(b["lat"], b["lon"], a["lat"], a["lon"]) + 180     # curso ao chegar em b
+    return erro_com_sinal(rumo_verdadeiro(b["lat"], b["lon"], c["lat"], c["lon"]), chegada)
+
+
+def preparar_curva(d, rota, j, dist, xtk, decl):
+    """Curva do próximo fixo do plano. Preenche:
+    - curva_graus: quanto a rota vira nele (0 no último);
+    - crs_curva: curso da perna seguinte, quando já é hora de começar a virar (modo HDG);
+    - folga_curva: NM que o avião corta por dentro da curva, que não é desvio da rota."""
+    gs = d.get("gs")
+    graus = curva_no_fixo(rota, j)
+    d["curva_graus"] = 0.0 if graus is None else graus
+    if graus is not None and abs(graus) >= CURVA_REDUZIR and isinstance(gs, (int, float)) and gs >= 30:
+        b, c = rota[j], rota[j + 1]
+        antes = antecipacao_da_curva(gs, graus) + gs * ATRASO_CURVA_S / 3600
+        antes = min(antes, distancia_nm(b["lat"], b["lon"], c["lat"], c["lon"]) / 2)
+        if dist <= antes:
+            _seguindo["virando"] = j
+        elif _seguindo.get("virando") == j and dist > antes * 1.5:
+            _seguindo["virando"] = None
+        if _seguindo.get("virando") == j and decl is not None:
+            d["crs_curva"] = (rumo_verdadeiro(b["lat"], b["lon"], c["lat"], c["lon"]) - decl) % 360
+    # a curva do fixo que vem e a do que acabou de passar
+    lat, lon = posicao_graus(d.get("lat"), d.get("lon"))
+    for i in (j - 1, j):
+        g = curva_no_fixo(rota, i)
+        if g is None or xtk is None or xtk * g <= 0:        # só vale por dentro da curva
+            continue
+        if distancia_nm(lat, lon, rota[i]["lat"], rota[i]["lon"]) <= antecipacao_da_curva(gs, g) * 1.3:
+            corte = raio_da_curva(gs) * (1 - math.cos(math.radians(min(abs(g), CURVA_MAX_CALC) / 2)))
+            d["folga_curva"] = max(d.get("folga_curva") or 0.0, corte)
 
 
 def desvio_do_circulo_maximo(a, b, lat, lon):
@@ -888,6 +938,11 @@ def ler_tudo(aq, forcar_lento=False):
     acel_vert = ler(aq, "ACCELERATION_WORLD_Y") if USAR_ROTACAO else None  # pés/s²
     if REDUZIR_PERTO_WP:  # distância ao waypoint lida todo ciclo (é crítica em 16x)
         lento["brutos"]["prox_dist_m"] = ler(aq, "GPS_WP_DISTANCE")
+    if plano_ativo():     # com o plano, a distância sai da posição: também tem que ser a de agora
+        for chave, nome in (("lat", "PLANE_LATITUDE"), ("lon", "PLANE_LONGITUDE")):
+            valor = ler(aq, nome)
+            if valor is not None:
+                lento["brutos"][chave] = valor
     ler_declinacao(aq)
     d = montar_lentas()
     d.update({
@@ -1226,6 +1281,74 @@ def tempo_ate_wp(d):
     return d["prox_dist"] / d["gs"] * 3600
 
 
+def raio_da_curva(gs):
+    """Raio (NM) da curva a BANK_CURVA graus de inclinação, na velocidade gs (nós)."""
+    if not isinstance(gs, (int, float)) or gs < 30:
+        return 0.0
+    return (gs * 0.514444) ** 2 / (9.80665 * math.tan(math.radians(BANK_CURVA))) / 1852
+
+
+def antecipacao_da_curva(gs, graus):
+    """NM antes do waypoint em que o avião começa a virar (curva por dentro, sem passar do ponto)."""
+    return raio_da_curva(gs) * math.tan(math.radians(min(abs(graus), CURVA_MAX_CALC) / 2))
+
+
+def tempo_ate_curva(d):
+    """Segundos de voo até o INÍCIO da curva do próximo waypoint (None se não dá para calcular).
+    Na fonte GPS o curso seguinte não é conhecido: supõe uma curva de CURVA_SUPOSTA graus."""
+    t_wp = tempo_ate_wp(d)
+    if t_wp is None:
+        return None
+    graus = d.get("curva_graus")
+    antes = antecipacao_da_curva(d["gs"], CURVA_SUPOSTA if graus is None else graus)
+    return max(0.0, t_wp - antes / d["gs"] * 3600)
+
+
+def perto_do_waypoint(d, e):
+    """True do trecho antes da curva até ela terminar: a taxa fica em TAXA_PERTO_WP.
+    A antecedência cresce com a taxa (REACAO_TAXA_S reais) e, depois de reduzir, não volta atrás
+    só porque a taxa ficou menor. Passado o waypoint, espera o avião acabar de virar."""
+    agora = time.time()
+    taxa = d.get("taxa") or 1
+    dt = min(1.0, agora - e.get("perto_visto", agora)) * taxa       # s de voo desde o último ciclo
+    e["perto_visto"] = agora
+    if not REDUZIR_PERTO_WP or d.get("chao"):
+        e["wp_margem"] = e["saindo_curva"] = None
+        e["wp_visto"] = d.get("prox_id")
+        return False
+    wp = d.get("prox_id")
+    if wp != e.get("wp_visto"):
+        if e.get("wp_visto") and wp and e.get("wp_margem"):
+            e["saindo_curva"] = {"total": 0.0, "firme": 0.0}
+        e["wp_visto"], e["wp_margem"] = wp, None
+
+    saindo = e.get("saindo_curva")
+    if saindo:
+        saindo["total"] += dt
+        reto = d.get("bank") is not None and abs(d["bank"]) < 5
+        if e.get("modo") == "auto" and e.get("em_modo_hdg"):
+            alinhado = (None in (d.get("proa"), d.get("hdg"), e.get("alvo_hdg"))
+                        or (diferenca(d["proa"], d["hdg"]) <= CURVA_TERMINOU        # avião no HDG e
+                            and diferenca(d["hdg"], e["alvo_hdg"]) <= CURVA_TERMINOU))   # knob no alvo
+        else:
+            alinhado = None in (d.get("trilha"), d.get("crs")) or diferenca(d["trilha"], d["crs"]) <= CURVA_ALINHADA
+        saindo["firme"] = saindo["firme"] + dt if reto and alinhado else 0.0
+        if saindo["firme"] >= CURVA_FIRME_S or saindo["total"] >= CURVA_ESPERA_MAX_S:
+            saindo = e["saindo_curva"] = None
+
+    t = tempo_ate_curva(d)
+    margem = max(TEMPO_ANTES_WP, REACAO_TAXA_S * taxa)
+    if t is None:
+        e["wp_margem"] = None
+    elif t < margem:
+        e["wp_margem"] = max(margem, e.get("wp_margem") or 0)
+    elif e.get("wp_margem") and t > 1.5 * e["wp_margem"]:
+        # a distância pulou: o GPS já passou para o ponto seguinte (o nome é lido depois)
+        e["wp_margem"] = None
+        saindo = e["saindo_curva"] = {"total": 0.0, "firme": 0.0}
+    return bool(saindo or e.get("wp_margem"))
+
+
 def calcular_hdg_alvo(d, e):
     """
     HDG = CRS + interceptação - deriva.
@@ -1234,7 +1357,8 @@ def calcular_hdg_alvo(d, e):
     - deriva: diferença entre trilha e proa (efeito do vento).
     Preenche d["alvo_det"] com as partes do cálculo, para o painel.
     """
-    crs = d["crs"]
+    virando = d.get("crs_curva") is not None        # curva do waypoint começou: já usa a perna seguinte
+    crs = d["crs_curva"] if virando else d["crs"]
     intercepto = deriva = 0.0
     if CORRIGIR_DESVIO:
         # deriva do vento, suavizada; só mede com asas quase niveladas
@@ -1246,7 +1370,10 @@ def calcular_hdg_alvo(d, e):
                 e["deriva"] = medida if ant is None else ant + 0.2 * (medida - ant)
         deriva = e.get("deriva") or 0.0
         t_wp = tempo_ate_wp(d)
-        if d.get("brg") is not None and (t_wp is None or t_wp > SEM_INTERCEPTO_ULTIMOS_S):
+        # ainda virando para a perna nova: interceptar agora atrasaria a curva
+        virando = virando or bool(e.get("saindo_curva") and d.get("trilha") is not None
+                                  and diferenca(d["trilha"], crs) > CURVA_ALINHADA)
+        if not virando and d.get("brg") is not None and (t_wp is None or t_wp > SEM_INTERCEPTO_ULTIMOS_S):
             desvio_ang = erro_com_sinal(d["brg"], crs)
             intercepto = max(-MAX_INTERCEPTO, min(MAX_INTERCEPTO,
                                                   GANHO_INTERCEPTO * desvio_ang))
@@ -1528,14 +1655,15 @@ def desenhar(e, d, leituras):
     L.append(f"   {CINZA}Posição      : lat {lat_txt}  lon {lon_txt}{RESET}")
     if d["prox_id"] or d["prox_dist"] is not None:
         pd_txt = f"{d['prox_dist']:.1f} NM" if d["prox_dist"] is not None else "---"
-        t_wp = tempo_ate_wp(d)
+        t_wp, t_curva = tempo_ate_wp(d), tempo_ate_curva(d)
         t_txt = f" ({t_wp:.0f}s de voo)" if t_wp is not None else ""
         if e.get("perto_wp"):
             L.append(f"   {AMARELO}Próximo WP   : {d['prox_id'] or '---'} a {pd_txt}{t_txt}"
                      f"  -> limitado a {TAXA_PERTO_WP}x para a curva{RESET}")
         else:
             L.append(f"   Próximo WP   : {d['prox_id'] or '---'} a {pd_txt}{t_txt}"
-                     f"   {CINZA}(limita a {TAXA_PERTO_WP}x a {TEMPO_ANTES_WP}s){RESET}")
+                     f"   {CINZA}(curva em {t_curva or 0:.0f}s; limita a {TAXA_PERTO_WP}x "
+                     f"{max(TEMPO_ANTES_WP, REACAO_TAXA_S * (d['taxa'] or 1)):.0f}s antes){RESET}")
     L.append("")
 
     L.append(f"{NEGRITO} EVENTOS / COMANDOS{RESET}")
@@ -1740,7 +1868,8 @@ AJUSTAVEIS = [
     ("Rota (modo HDG)", "RETOMAR_APOS_S", "Volta ao automático após (s, 0 = nunca)", 10, 0, 3600, None),
     ("Rota (modo HDG)", "CURVA_REDUZIR", "Reduz antes de curvas maiores que (°)", 1, 3, 90, None),
     ("Rota (modo HDG)", "TAXA_CURVA", "Taxa máxima durante a curva (x)", TAXAS, 1, 32, None),
-    ("Rota (modo HDG)", "TEMPO_ANTES_WP", "Reduz a taxa a X s do waypoint", 10, 0, 900, "t_wp"),
+    ("Rota (modo HDG)", "TEMPO_ANTES_WP", "Reduz a taxa X s de voo antes da curva", 10, 0, 900, "t_wp"),
+    ("Rota (modo HDG)", "REACAO_TAXA_S", "Antecedência mínima em segundos reais", 1, 0, 60, None),
     ("Rota (modo HDG)", "TAXA_PERTO_WP", "Taxa máxima perto do waypoint (x)", TAXAS, 1, 32, None),
     ("Chegada", "DISTANCIA_MENU_NM", "Abre o menu a X NM do destino (sem rampa)", 1, 0, 500, "dist_destino"),
     ("Chegada", "PONTO_PARADA_NM", "Para a X NM do ponto de parada escolhido", 0.5, 0, 50, None),
@@ -3073,6 +3202,10 @@ def main():
     def vigiar_rota(d, e):
         """Alarme quando o avião fica mais de DESVIO_ALARME_NM fora da rota por DESVIO_ALARME_S."""
         xtk = desvio_lateral(d)
+        if xtk is not None and d.get("folga_curva"):     # cortar a curva por dentro não é sair da rota
+            xtk = math.copysign(max(0.0, abs(xtk) - d["folga_curva"]), xtk)
+        if e.get("saindo_curva") and not d.get("prox_pelo_plano"):
+            xtk = None      # o GPS troca de perna antes do ponto: a distância até a nova não é desvio
         ALARME_ROTA["xtk"] = xtk
         if not VERIFICAR_ROTA or d.get("chao") or xtk is None or e.get("modo") != "auto":
             e["rota_fora_desde"] = None
@@ -3247,6 +3380,7 @@ def main():
                           else f"Seguindo a rota: {fonte_rota}.", AMARELO if fonte_rota == "longe" else CINZA)
             vigiar_ap(d, e)
             vigiar_altitude(d, e)
+            perto = perto_do_waypoint(d, e)
             vigiar_rota(d, e)
             vigiar_stall(d, e)
             lat_g, lon_g = posicao_graus(d.get("lat"), d.get("lon"))
@@ -3342,7 +3476,7 @@ def main():
             if (em_hdg and d["crs"] is not None and d["hdg"] is not None
                     and not d["chao"]):
                 crs, hdg = d["crs"], d["hdg"]
-                alvo = calcular_hdg_alvo(d, e)
+                alvo = e["alvo_hdg"] = calcular_hdg_alvo(d, e)
                 assentou = agora - e["momento_envio"] > ESPERA_APOS_ENVIO
 
                 if PEDIDOS["hdg_auto"]:
@@ -3399,7 +3533,7 @@ def main():
                         e["alvo_tentado"] = alvo
                         _, icp, der, _ = d.get("alvo_det", (crs, 0, 0, alvo))
                         registrar(f"Girando HDG {hdg:.0f}° -> {alvo}° "
-                                  f"(CRS {crs:.0f}° {icp:+.0f}° interc. {-der:+.0f}° vento)...")
+                                  f"(CRS {d['alvo_det'][0]:.0f}° {icp:+.0f}° interc. {-der:+.0f}° vento)...")
                         desenhar(e, d, leituras)
                         final, cliques = girar_ate(aq, hdg_inc, hdg_dec, alvo)
                         e["ultimo_enviado"] = round(final) if final is not None else alvo
@@ -3409,6 +3543,8 @@ def main():
                         if curva > CURVA_GRANDE:
                             e["estavel_desde"] = None  # espera a curva terminar
                         ok = final is not None and diferenca(final, alvo) <= PRECISAO
+                        if not ok and final is not None and diferenca(final, hdg) >= 5:
+                            e["alvo_tentado"] = None    # acabou o tempo no meio da curva: continua girando
                         registrar(f"COMANDO INC/DEC x{cliques}: HDG agora {final:.0f}°"
                                   if final is not None else
                                   f"COMANDO INC/DEC x{cliques}: sem leitura",
@@ -3431,16 +3567,21 @@ def main():
             taxa = d["taxa"]
             motivo = motivo_instavel(d)
 
-            # limite da taxa: menor perto do waypoint
-            t_wp = tempo_ate_wp(d)
-            perto = (REDUZIR_PERTO_WP and t_wp is not None and t_wp < TEMPO_ANTES_WP)
+            # limite da taxa: menor antes do waypoint e até a curva dele terminar
             if perto and not e["perto_wp"]:
-                registrar(f"Waypoint {d.get('prox_id') or ''} a {t_wp:.0f}s de voo: "
-                          f"limitando a {TAXA_PERTO_WP}x para a curva.", AMARELO)
+                t_curva = tempo_ate_curva(d)
+                quando = f" a {t_curva:.0f}s de voo da curva" if t_curva is not None else ""
+                registrar(f"Waypoint {d.get('prox_id') or ''}{quando}: "
+                          f"limitando a {TAXA_PERTO_WP}x.", AMARELO)
             elif not perto and e["perto_wp"]:
-                registrar(f"Waypoint passado. Liberado até {TAXA_ALTA}x.", VERDE)
+                registrar(f"Curva do waypoint terminada. Liberado até {TAXA_ALTA}x.", VERDE)
             e["perto_wp"] = perto
             limite = min(TAXA_ALTA, TAXA_PERTO_WP) if perto else TAXA_ALTA
+            # curva em andamento em qualquer modo (também NAV, ou sem waypoint conhecido)
+            em_curva = (REDUZIR_ANTES_DA_CURVA and not d["chao"] and d["bank"] is not None
+                        and abs(d["bank"]) >= BANK_EM_CURVA)
+            if em_curva:
+                limite = min(limite, TAXA_CURVA)
             lim_desvio = limite_por_desvio(ALARME_ROTA["xtk"]) if not d.get("chao") else None
             if lim_desvio != e.get("lim_desvio"):
                 if lim_desvio is not None and (e.get("lim_desvio") is None or lim_desvio < e["lim_desvio"]):
@@ -3486,7 +3627,7 @@ def main():
                             time.sleep(0.15)
                         e["momento_taxa"] = time.time()
                         razao = ("fora da rota" if lim_desvio is not None and limite == lim_desvio
-                                 else "perto do waypoint" if perto else f"limite de {TAXA_ALTA}x")
+                                 else "curva do waypoint" if perto else "em curva" if em_curva else f"limite de {TAXA_ALTA}x")
                         registrar(f"COMANDO SIM_RATE_DECR x{n}: {taxa:g}x -> {t:g}x ({razao})",
                                   AMARELO)
 
