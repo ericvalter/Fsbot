@@ -57,7 +57,7 @@ import threading
 
 # ---------------- Segundo plano (aberto pelo atalho, sem a janela preta) ----------------
 SEM_JANELA = "--segundo-plano" in sys.argv or sys.stdout is None
-VERSAO = "01/01-e · altitude em cada ponto e pontos a mais na rota"     # aparece na tela Voo: confere se a versão nova está rodando
+VERSAO = "01/01-f · subida e descida automáticas em cada ponto"     # aparece na tela Voo: confere se a versão nova está rodando
 ARQUIVO_REGISTRO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flightbag.log")
 
 
@@ -114,6 +114,7 @@ import dados_decea as decea
 import atc_msfs
 import airbus_inibuilds as ini
 import altitude_qnh
+import subida_descida
 import edicao_rota
 import pontos_msfs
 
@@ -185,6 +186,7 @@ VERIFICAR_AP = True             # alarme (PC e tablet) se o piloto automático d
 AP_PAUSAR = True                # se o piloto automático desligar em voo, também PAUSA o simulador
 AP_CONFIRMA_S = 0.3             # o AP precisa ficar X segundos desligado (ignora piscadas e troca de modo)
 AP_SILENCIO_PERTO_NM = 15       # sem alarme nem pausa a menos de X NM do destino (desligar o AP para pousar)
+SUBIR_DESCER_ALTURA_FT = 1000   # não inicia subida nem descida sozinho a menos de X pés do solo
 AP_PAUSAR_ALTURA_FT = 1500      # não pausa a menos de X pés do solo (pouso fora do destino, decolagem)
 VERIFICAR_ROTA = True           # alarme (PC e tablet) se o avião se afastar muito da rota do GPS
 DESVIO_ALARME_NM = 2.0          # distância lateral da rota (NM) que dispara o alarme
@@ -778,6 +780,9 @@ def pedir_altitude(corpo):
 # ---- Mudanças na rota do SimBrief: altitude dos pontos, pontos a mais, ajuste ponto a ponto ----
 EDICAO = edicao_rota.Edicao(os.path.join(os.path.dirname(os.path.abspath(__file__)), "edicoes_rota.json"))
 ALT_AUTO = {"ligado": False, "alt": None, "ponto": None, "situacao": ""}   # ajuste em cada ponto
+VERTICAL = {"ligado": False, "comando": None, "airbus": False, "andamento": False,
+            "testando": False, "resultado": ""}   # iniciar a subida/descida em cada ponto
+COMANDOS_VERTICAIS = {}         # avião -> comando de subida/descida que funcionou nele (salvo)
 ALT_AUTO_FIRME_S = 1.5          # s reais com o mesmo próximo ponto antes de trocar a altitude
 OUTRO_LUGAR_NM = 100            # dois pontos com o mesmo nome: escolhe sozinho se o outro fica isto mais longe
 
@@ -985,6 +990,23 @@ def ligar_altitude_automatica(ligar):
     ALT_AUTO.update(ligado=ligar, alt=None, ponto=None, situacao="")
     return ("Ajuste da altitude em cada ponto LIGADO: o seletor recebe a altitude do próximo ponto."
             if ligar else "Ajuste da altitude em cada ponto DESLIGADO.")
+
+
+def mudar_vertical(corpo):
+    """Tela Rota: chave de iniciar a subida/descida em cada ponto e o teste do comando."""
+    if corpo.get("testar"):
+        if SESSAO["estado"] != "conectado":
+            return False, "Conecte ao simulador primeiro."
+        PEDIDOS["vertical_teste"] = True
+        VERTICAL["resultado"] = ""
+        return True, "Teste enviado. Acompanhe o resultado aqui."
+    if "ligado" not in corpo:
+        return False, "Pedido desconhecido."
+    VERTICAL["ligado"] = bool(corpo["ligado"])
+    msg = ("Subir e descer sozinho em cada ponto: " +
+           ("LIGADO, vale a partir da próxima troca de altitude." if VERTICAL["ligado"] else "DESLIGADO."))
+    registrar(msg, VERDE if VERTICAL["ligado"] else AMARELO)
+    return True, msg
 
 
 def altitude_do_proximo(d):
@@ -1684,6 +1706,7 @@ def reconhecer_aviao(aq, sm, e):
     e["ap_armado"], e["ap_visto_desde"] = False, None
     if e.get("comandos") is not None:
         e["comandos"].trocar_aviao(nome)
+        e["vertical"].trocar_aviao(nome)
     SESSAO.update(aviao=e["aviao"], mensagem=f"Conectado: {e['aviao'] or 'avião não identificado'}")
     registrar(f"Avião: {e['aviao'] or 'não identificado'} -> máximo {TAXA_ALTA}x.", VERDE)
     if INI["leitor"] is not None:
@@ -2058,6 +2081,7 @@ SESSAO = {"estado": "desconectado", "mensagem": "Prepare o voo e conecte ao simu
 PLANO_ESCOLHA = {"tipo": "gps", "arquivo": None, "destino": None, "versao": 0}
 PEDIDOS = {"despausar": False, "hdg_auto": False, "alternar_pausa": False, "alternar_manual": False,
            "acoes": [], "taxa_passos": [],
+           "vertical_teste": False,
            "altitude": []}   # altitude: (pés, hPa) pedidos pela tela; taxa_passos: "mais"/"menos" (botões, só na taxa manual)
 # comandos de cabine que o tablet pode mandar (nome no tablet -> evento do simulador, texto)
 ACOES_CABINE = {
@@ -2153,6 +2177,7 @@ AJUSTAVEIS = [
     ("ATC", "ATC_ESPERA_S", "Espera antes de responder ao ATC (s)", 1, 0, 30, None),
     ("Segurança", "AP_CONFIRMA_S", "AP desligado: confirma por (s) antes de pausar", 0.1, 0, 2, None),
     ("Segurança", "AP_SILENCIO_PERTO_NM", "AP desligado: sem alarme nem pausa a menos de (NM) do destino", 1, 0, 100, None),
+    ("Segurança", "SUBIR_DESCER_ALTURA_FT", "Subir/descer sozinho: só acima de (pés do solo)", 100, 500, 10000, None),
     ("Segurança", "AP_PAUSAR_ALTURA_FT", "AP desligado: não pausa abaixo de (pés do solo)", 100, 0, 10000, None),
     ("Segurança", "DESVIO_ALARME_NM", "Alarme se sair da rota mais de (NM)", 0.5, 0.2, 50, None),
     ("Segurança", "DESVIO_PAUSA_S", "Pausa o MSFS após X s de alarme de rota", 10, 10, 3600, None),
@@ -2217,6 +2242,8 @@ def carregar_ajustes():
             globals()[nome] = dados[chave]
     if isinstance(dados.get("marcas_potencia"), dict):
         MARCAS_POTENCIA.update(dados["marcas_potencia"])
+    if isinstance(dados.get("comandos_verticais"), dict):
+        COMANDOS_VERTICAIS.update(dados["comandos_verticais"])
     if isinstance(dados.get("plano_escolha"), dict):
         pe = dados["plano_escolha"]
         if pe.get("tipo") in ("simbrief", "pln", "destino", "gps"):
@@ -2237,6 +2264,7 @@ def salvar_ajustes():
     dados["coleta_tablet"] = bool(globals().get("USAR_WEB", True))
     dados["taxa_manual"] = bool(TAXA_MANUAL["sim"])
     dados["marcas_potencia"] = MARCAS_POTENCIA
+    dados["comandos_verticais"] = COMANDOS_VERTICAIS
     dados["plano_escolha"] = {k: PLANO_ESCOLHA[k] for k in ("tipo", "arquivo", "destino")}
     with open(ARQUIVO_AJUSTES, "w", encoding="utf-8") as f:
         json.dump(dados, f, indent=2, ensure_ascii=False)
@@ -2871,7 +2899,8 @@ def estado_para_web(endereco):
         "tempo_sim": d.get("tempo_sim"),
         "chao": d.get("chao"),
         "altitude": dict(AJUSTE_VISTO, gatilhos=GATILHOS.para_web()),
-        "alt_auto": dict(ALT_AUTO), "plano_versao": (dados_plano or {}).get("versao"),
+        "alt_auto": dict(ALT_AUTO), "vertical": dict(VERTICAL),
+        "plano_versao": (dados_plano or {}).get("versao"),
         "eventos": eventos_para_web(),
     }
 
@@ -3118,6 +3147,10 @@ def iniciar_servidor_web():
                     res = {"ok": False, "mensagem": f"Não consegui: {ex}", "plano": plano["dados"]}
                 avisar_mudanca()
                 self.responder(200, res)
+            elif self.path == "/api/vertical":
+                ok, msg = mudar_vertical(corpo)
+                avisar_mudanca()
+                self.responder(200, {"ok": ok, "mensagem": msg})
             elif self.path == "/api/opcoes":
                 if "taxa_manual" in corpo and bool(corpo["taxa_manual"]) != TAXA_MANUAL["sim"]:
                     if SESSAO["estado"] == "conectado":
@@ -3350,8 +3383,22 @@ def main():
         if cor == "ruim":
             bipar()
 
+    def avisar_vertical(msg, cor):
+        VERTICAL["resultado"] = msg
+        avisar_ajuste(msg, cor)
+
+    def salvar_comando_vertical():
+        try:
+            salvar_ajustes()
+        except Exception as ex:
+            print(f"Não consegui salvar o comando de subida/descida: {ex}", flush=True)
+
     PEDIDOS["altitude"].clear()
+    PEDIDOS["vertical_teste"] = False
+    VERTICAL["resultado"] = ""
     comandos = e["comandos"] = altitude_qnh.Comandos(sm, ae, avisar_ajuste)
+    vertical = e["vertical"] = subida_descida.SubidaDescida(
+        sm, ae, avisar_vertical, COMANDOS_VERTICAIS, salvar_comando_vertical)
     registrar("Conectado ao simulador.", VERDE)
     reconhecer_aviao(aq, sm, e)
     e["aviao_visto"] = time.time()
@@ -3508,6 +3555,27 @@ def main():
         elif taxa is not None:
             e["conferir_1x"] = None
 
+    def iniciar_manobra(alt, motivo):
+        """A altitude nova foi confirmada no avião: com a chave ligada, começa a subir ou descer."""
+        if VERTICAL["ligado"]:
+            vertical.pedir(alt, motivo)
+
+    def reduzir_para_manobra(d, e):
+        """Como na curva: desce direto para a taxa segura ANTES de trocar o modo vertical."""
+        taxa = t = d.get("taxa") or 1
+        if taxa <= TAXA_SEGURA or e["pausado"] or TAXA_MANUAL["sim"]:
+            return
+        n = 0
+        while t > TAXA_SEGURA:
+            taxa_menos()
+            t /= 2
+            n += 1
+            time.sleep(0.15)
+        e["momento_taxa"], e["estavel_desde"] = time.time(), None
+        d["taxa"] = t
+        registrar(f"COMANDO SIM_RATE_DECR x{n}: {taxa:g}x -> {t:g}x (antes da subida/descida)", AMARELO)
+        time.sleep(0.3)
+
     def ajustar_altitude_no_ponto(d, e):
         """Ajuste ponto a ponto: quando o próximo ponto (ou a altitude dele) muda, gira o seletor.
         Só manda na mudança: se o jogador girar o botão, vale o dele até o ponto seguinte."""
@@ -3530,12 +3598,14 @@ def main():
             mesma_alt = e.get("alt_ponto") and e["alt_ponto"][1] == alt
             e["alt_ponto"], e["alt_ponto_novo"] = novo, None
             if not mesma_alt:                           # cruzeiro: não repete o comando em cada ponto
-                comandos.pedir(alt, None, f"para {f.get('ident')}")
+                comandos.pedir(alt, None, f"para {f.get('ident')}", depois_alt=iniciar_manobra)
 
     def vigiar_altitude(d, e):
         """Trocas de altitude e QNH: pedidos da tela e gatilhos por ponto."""
         while PEDIDOS["altitude"]:
             alt, qnh = PEDIDOS["altitude"].pop(0)
+            if alt is not None:
+                vertical.cancelar()             # o jogador assumiu a altitude
             comandos.pedir(alt, qnh, "pedido seu")
         if d.get("chao") is False:
             e["gat_no_ar"], e["gat_chao_desde"] = True, None
@@ -3545,7 +3615,7 @@ def main():
                     lambda g: distancia_nm(lat, lon, g["lat"], g["lon"]),
                     lambda g: passou_pela_rota(d, g))
                 for g in disparados:
-                    comandos.pedir(g["alt"], g["qnh"], f"passou por {g['nome']}")
+                    comandos.pedir(g["alt"], g["qnh"], f"passou por {g['nome']}", iniciar_manobra)
                 for g in longe:
                     avisar_ajuste(f"ATENÇÃO: passou a {g['menor']:.0f} NM de {g['nome']}, longe demais: "
                                   f"não mudei {altitude_qnh.descrever(g['alt'], g['qnh'])}.", "ruim")
@@ -3556,11 +3626,23 @@ def main():
                 e["gat_no_ar"] = False
                 if ALT_AUTO["ligado"]:
                     registrar("Pouso: " + ligar_altitude_automatica(False), AMARELO)
+                if VERTICAL["ligado"]:
+                    registrar("Pouso: " + mudar_vertical({"ligado": False})[1], AMARELO)
                 n = GATILHOS.limpar()
                 if n:
                     registrar(f"Pouso: {n} gatilho(s) de altitude/QNH que sobraram foram apagados.", AMARELO)
         ajustar_altitude_no_ponto(d, e)
         comandos.ciclo()
+        if PEDIDOS["vertical_teste"]:
+            PEDIDOS["vertical_teste"] = False
+            comandos.ler_altitude()
+            if comandos.alt is None:
+                avisar_vertical("Teste: não consegui ler a altitude selecionada.", "ruim")
+            else:
+                vertical.pedir(round(comandos.alt), "teste", teste=True)
+        vertical.ciclo(d, lambda: ler(aq, "PLANE_ALT_ABOVE_GROUND"), SUBIR_DESCER_ALTURA_FT,
+                       lambda: reduzir_para_manobra(d, e))
+        VERTICAL.update(vertical.para_web())
         AJUSTE_VISTO.update(alt=comandos.alt, qnh=comandos.qnh, std=comandos.std)
 
     def vigiar_stall(d, e):

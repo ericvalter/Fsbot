@@ -194,7 +194,7 @@ class Comandos:
             return None
         return float(v) if isinstance(v, (int, float)) and math.isfinite(v) else None
 
-    def _ler_alt(self):
+    def ler_altitude(self):
         self.alt = self._ler(self._knob or self._alt)
 
     def _ler_qnh(self):
@@ -203,11 +203,13 @@ class Comandos:
             modo = self._ler(self._modo)
             self.std = None if modo is None else modo > 1.5
 
-    def pedir(self, alt, qnh, motivo):
-        """Começa a troca. Uma troca nova do mesmo tipo substitui a que estava esperando."""
+    def pedir(self, alt, qnh, motivo, depois_alt=None):
+        """Começa a troca. Uma troca nova do mesmo tipo substitui a que estava esperando.
+        depois_alt(altitude, motivo): chamado quando o avião confirma a altitude."""
         for tipo, alvo in (("alt", alt), ("qnh", qnh)):
             if alvo is not None:
-                self.pendentes[tipo] = {"alvo": alvo, "motivo": motivo, "envios": 0, "ate": 0.0}
+                self.pendentes[tipo] = {"alvo": alvo, "motivo": motivo, "envios": 0, "ate": 0.0,
+                                        "depois": depois_alt if tipo == "alt" else None}
                 self._enviar(tipo)
 
     def _enviar(self, tipo):
@@ -234,13 +236,13 @@ class Comandos:
         self._vez += 1
         if not self.pendentes:
             if self._vez % 10 == 0:
-                self._ler_alt()
+                self.ler_altitude()
             elif self._vez % 10 == 5:
                 self._ler_qnh()
             return
         for tipo, p in list(self.pendentes.items()):
             if tipo == "alt":
-                self._ler_alt()
+                self.ler_altitude()
                 lido, folga = self.alt, 50
                 txt = f"Altitude selecionada: {p['alvo']} pés"
             else:
@@ -253,6 +255,8 @@ class Comandos:
             if lido is not None and abs(lido - p["alvo"]) <= folga:
                 del self.pendentes[tipo]
                 self._avisar(f"{txt} ({p['motivo']}).", "ok")
+                if p["depois"]:
+                    p["depois"](p["alvo"], p["motivo"])
             elif time.time() >= p["ate"]:
                 if p["envios"] < TENTATIVAS:
                     self._enviar(tipo)

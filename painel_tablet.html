@@ -1209,7 +1209,7 @@ function montarAltq() {
         <label>ou depois de passar por<input id="${p}AltPonto" type="text" list="altqPontos" placeholder="ponto da rota" autocomplete="off" style="text-transform:uppercase"></label>
         <button class="botao ac" onclick="altqEnviar('${p}', true)">Programar</button></div>
       <div id="${p}AltLista"></div>
-      <div class="dica">Preencha um dos dois ou ambos. Isto só gira o seletor de altitude: para subir ou descer, o piloto automático precisa estar num modo de subida ou descida.</div>`;
+      <div class="dica">Preencha um dos dois ou ambos. <b>Mudar agora</b> só gira o seletor de altitude: você inicia a subida ou a descida. Nas trocas programadas, o avião começa sozinho se <b>Subir e descer sozinho</b> estiver ligado na tela Rota.</div>`;
   });
 }
 function altqLocal(p) {
@@ -1240,11 +1240,14 @@ function desenharAltq(p, s) {
   const dl = $("altqPontos"); if (dl._h !== o) { dl._h = o; dl.innerHTML = o; }
 }
 /* ===== mudar a rota do SimBrief: altitude dos pontos, pontos a mais, aproximação (tela Rota) ===== */
-let rotaVersaoPedida = null, folhaDados = null, autoEspera = 0;
+let rotaVersaoPedida = null, folhaDados = null, autoEspera = 0, vertEspera = 0;
 document.body.insertAdjacentHTML("beforeend", `<div class="folha-fundo" id="folhaFundo" onclick="if(event.target===this)folhaFechar()"><div class="folha" id="folha"></div></div>`);
 $("rotaFerr").innerHTML = `
   <label class="chave" style="padding:4px 0 8px"><input type="checkbox" id="autoAlt" onchange="autoAltLigar(this.checked)"><span></span>
     <div><b>Ajustar a altitude em cada ponto</b><div class="dica" id="autoAltTxt"></div></div></label>
+  <label class="chave" style="padding:4px 0 8px"><input type="checkbox" id="vertAuto" onchange="vertLigar(this.checked)"><span></span>
+    <div><b>Subir e descer sozinho em cada ponto</b><div class="dica" id="vertTxt"></div></div></label>
+  <div class="altq-item" style="margin-bottom:8px"><span class="dica" id="vertCmd"></span><button class="botao" id="vertTestar" onclick="vertTestar()">Testar</button></div>
   <div class="rota-botoes"><button class="botao ac" onclick="abrirNovoPonto()">+ Ponto</button>
     <button class="botao ac" onclick="abrirAproximacao()">+ Aproximação</button>
     <button class="botao" id="rotaRestaurar" onclick="rotaRestaurar()">Voltar à rota do SimBrief</button></div>
@@ -1253,11 +1256,30 @@ function desenharRotaFerr() {
   const mostra = !!planoAtual; $("rotaFerr").style.display = mostra ? "" : "none";
   if (!mostra) return;
   $("rotaRestaurar").style.display = planoAtual.mudado ? "" : "none";
-  const a = (estado && estado.alt_auto) || {};
+  const a = (estado && estado.alt_auto) || {}, v = (estado && estado.vertical) || {};
   if (Date.now() > autoEspera) $("autoAlt").checked = !!a.ligado;
   $("autoAltTxt").textContent = !a.ligado ? "Desligado. Ligado, o seletor de altitude recebe a altitude do próximo ponto a cada passagem."
     : a.situacao ? "Ligado · " + a.situacao
-    : num(a.alt) ? `Ligado · seletor em ${a.alt} pés para ${a.ponto}. Você ainda inicia a subida ou a descida.` : "Ligado · esperando o avião";
+    : num(a.alt) ? `Ligado · seletor em ${a.alt} pés para ${a.ponto}.${v.ligado ? "" : " Você ainda inicia a subida ou a descida."}` : "Ligado · esperando o avião";
+  if (Date.now() > vertEspera) $("vertAuto").checked = !!v.ligado;
+  $("vertTxt").textContent = !v.ligado ? "Desligado. Ligado, o piloto automático começa a subir ou descer quando o seletor muda num ponto."
+    : !a.ligado && !((estado.altitude || {}).gatilhos || []).length ? "Ligado, mas nada muda a altitude ainda: ligue também o ajuste acima."
+    : v.resultado || "Ligado · esperando a próxima troca de altitude.";
+  $("vertCmd").textContent = v.testando ? v.resultado || "Testando…" : !v.ligado && v.resultado ? v.resultado
+    : v.comando ? "Funciona neste avião: " + v.comando + "." : "Ainda não testado neste avião. Nivelado, com o piloto automático ligado, selecione outra altitude e toque em Testar.";
+  $("vertTestar").disabled = !!v.andamento;
+}
+async function vertPost(corpo) {
+  try { const j = await (await fetch("/api/vertical", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(corpo) })).json(); aviso(j.mensagem); return j.ok; } catch (e) { aviso("Sem resposta do PC"); return false; }
+}
+async function vertLigar(ligado) {
+  vertEspera = Date.now() + 1500;
+  if (!await vertPost({ ligado })) { vertEspera = 0; $("vertAuto").checked = !ligado; }
+}
+function vertTestar() {
+  const alt = ((estado || {}).altitude || {}).alt;
+  if (confirm(`O avião vai começar a subir ou descer para a altitude selecionada${num(alt) ? ` (${Math.round(alt)} pés)` : ""}. Confira se ela é segura aqui. Testar?`)) vertPost({ testar: true });
 }
 async function rotaPost(corpo) {
   try {
