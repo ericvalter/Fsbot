@@ -212,6 +212,19 @@
   .altq-linha input { display: block; width: 100%; min-height: 44px; margin-top: 3px; box-sizing: border-box; }
   .altq-linha .botao, .altq-item .botao { min-height: 44px; }
   .altq-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid var(--borda); }
+  .fixo.toca { cursor: pointer; min-height: 44px; box-sizing: border-box; }
+  .fixo.toca:active { filter: brightness(1.3); }
+  .fixo.novo .tri { border-bottom-color: var(--acento); }
+  .fixo .alt.mudada { color: var(--amarelo); font-weight: 800; }
+  .folha-fundo { display: none; position: fixed; inset: 0; z-index: 2000; background: rgba(0,0,0,.55); align-items: center; justify-content: center; padding: 12px; }
+  .folha-fundo.ativa { display: flex; }
+  .folha { background: var(--tela); border: 1px solid var(--borda); border-radius: 14px; padding: 14px 16px; width: 100%; max-width: 620px;
+    max-height: 100%; overflow-y: auto; box-sizing: border-box; }
+  .folha h2 { margin: 0 0 6px; font-size: 20px; }
+  .folha .botao, .rota-botoes .botao { min-height: 44px; }
+  .folha label { display: block; font-size: 12px; color: var(--fraco); margin: 8px 0; }
+  .folha label input, .folha label select { margin-top: 3px; min-height: 44px; box-sizing: border-box; }
+  .rota-botoes { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
   .lista-pln { display: flex; flex-direction: column; gap: 6px; max-height: 300px; overflow: auto; }
   .lista-pln .item { cursor: pointer; }
   .lista-pln .item.escolhido { outline: 2px solid var(--ac, #2bb3a3); }
@@ -382,6 +395,7 @@
           <div class="lista" id="planoLista"><div class="erro" id="planoErro"></div>
             <div class="cartao parada-caixa" data-p="r" style="margin:6px 0;padding:8px 12px"></div>
             <div class="cartao altq-caixa" data-p="r" style="margin:6px 0;padding:8px 12px"></div>
+            <div class="cartao" id="rotaFerr" style="margin:6px 0;padding:8px 12px;display:none"></div>
             <div id="planoConteudo"></div></div>
           <div class="divisor"><button onclick="modoDivisao('so-lista')">só rota</button><button onclick="modoDivisao('')">rota + mapa</button><button onclick="modoDivisao('so-mapa')">só mapa</button></div>
           <div class="slot" id="slotPlano"></div>
@@ -919,7 +933,7 @@ function aplicarFonte() {
   document.querySelectorAll("#fontePlano button").forEach(b => b.classList.toggle("ativa", b.dataset.fonte === fontePlano));
   $("sbCaixa").style.display = $("sbRecarregar").style.display = fontePlano === "simbrief" ? "" : "none";
   if (fontePlano === "sim") { $("planoErro").textContent = ""; carregarPln(); }
-  desenhar._chave = null; desenharRota(); desenharPlano();
+  desenhar._chave = null; desenharRota(); desenharPlano(); desenharRotaFerr();
   $("trDestino").textContent = planoAtual ? planoAtual.destino || "" : (estado && estado.destino) || "";
   if (estado) atualizarMapa(estado);
 }
@@ -986,8 +1000,9 @@ function linhaFixo(f, idx, s) {
   let ete = null;
   if (s && num(s.dist) && num(s.gs) && s.gs > 30 && num(f.restante_nm) && (idx === null || f.i >= idx))
     ete = Math.max(0, (s.dist - f.restante_nm) / s.gs * 3600);
-  return `<div class="fixo ${cls}"><span class="id"><span class="tri"></span><span class="dica" style="min-width:1.8em">${num(f.i) ? f.i + 1 : ""}</span>${esc(f.ident)}</span>
-    <span>${mmss(ete)}</span><span class="alt">${fmt(f.alt, 0)}</span><span>${fmt(f.rumo, 0, "°")}</span>
+  const toca = f.uid ? ` toca" onclick="abrirPonto('${esc(f.uid)}')` : "";
+  return `<div class="fixo ${cls}${f.novo ? " novo" : ""}${toca}"><span class="id"><span class="tri"></span><span class="dica" style="min-width:1.8em">${num(f.i) ? f.i + 1 : ""}</span>${esc(f.ident)}</span>
+    <span>${mmss(ete)}</span><span class="alt${f.alt_mudada || (f.novo && num(f.alt)) ? " mudada" : ""}">${fmt(f.alt, 0)}</span><span>${fmt(f.rumo, 0, "°")}</span>
     <span>${fmt(f.perna_nm, 0)}</span><span>${fmt(f.restante_nm, 0)}</span></div>`;
 }
 function desenharPlano() {
@@ -1065,7 +1080,7 @@ function svgPerfil(p, s) {
     : (p.fixos.length ? (p.fixos[0].restante_nm || 0) + (p.fixos[0].perna_nm || 0) : 0);
   if (!total) return '<div class="dica">Sem dados de distância no plano.</div>';
   const pts = [{ x: 0, alt: num(p.elev_origem) ? p.elev_origem : 0, id: p.origem }];
-  p.fixos.forEach(f => { if (num(f.restante_nm)) pts.push({ x: total - f.restante_nm, alt: num(f.alt) ? f.alt : 0, id: f.ident, f }); });
+  p.fixos.forEach(f => { if (num(f.restante_nm) && (num(f.alt) || !f.novo)) pts.push({ x: total - f.restante_nm, alt: num(f.alt) ? f.alt : 0, id: f.ident, f }); });
   const altMax = Math.max(1000, ...pts.map(q => q.alt), s && num(s.alt) ? s.alt : 0) * 1.18;
   const W = 1000, H = 150, m = { e: 8, d: 8, t: 22, b: 18 };
   const X = x => m.e + x / total * (W - m.e - m.d), Y = a => H - m.b - a / altMax * (H - m.t - m.b);
@@ -1223,6 +1238,123 @@ function desenharAltq(p, s) {
   /* sugestões: os pontos da rota mostrada */
   const nomes = [...new Set(((planoAtual || planoSimbrief || {}).fixos || []).map(f => f.ident).filter(Boolean))], o = nomes.map(n => `<option value="${esc(n)}">`).join("");
   const dl = $("altqPontos"); if (dl._h !== o) { dl._h = o; dl.innerHTML = o; }
+}
+/* ===== mudar a rota do SimBrief: altitude dos pontos, pontos a mais, aproximação (tela Rota) ===== */
+let rotaVersaoPedida = null, folhaDados = null, autoEspera = 0;
+document.body.insertAdjacentHTML("beforeend", `<div class="folha-fundo" id="folhaFundo" onclick="if(event.target===this)folhaFechar()"><div class="folha" id="folha"></div></div>`);
+$("rotaFerr").innerHTML = `
+  <label class="chave" style="padding:4px 0 8px"><input type="checkbox" id="autoAlt" onchange="autoAltLigar(this.checked)"><span></span>
+    <div><b>Ajustar a altitude em cada ponto</b><div class="dica" id="autoAltTxt"></div></div></label>
+  <div class="rota-botoes"><button class="botao ac" onclick="abrirNovoPonto()">+ Ponto</button>
+    <button class="botao ac" onclick="abrirAproximacao()">+ Aproximação</button>
+    <button class="botao" id="rotaRestaurar" onclick="rotaRestaurar()">Voltar à rota do SimBrief</button></div>
+  <div class="dica" style="margin-top:8px">Toque num ponto da lista para mudar a altitude dele.</div>`;
+function desenharRotaFerr() {
+  const mostra = !!planoAtual; $("rotaFerr").style.display = mostra ? "" : "none";
+  if (!mostra) return;
+  $("rotaRestaurar").style.display = planoAtual.mudado ? "" : "none";
+  const a = (estado && estado.alt_auto) || {};
+  if (Date.now() > autoEspera) $("autoAlt").checked = !!a.ligado;
+  $("autoAltTxt").textContent = !a.ligado ? "Desligado. Ligado, o seletor de altitude recebe a altitude do próximo ponto a cada passagem."
+    : a.situacao ? "Ligado · " + a.situacao
+    : num(a.alt) ? `Ligado · seletor em ${a.alt} pés para ${a.ponto}. Você ainda inicia a subida ou a descida.` : "Ligado · esperando o avião";
+}
+async function rotaPost(corpo) {
+  try {
+    const j = await (await fetch("/api/rota", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) })).json();
+    if (j.plano) { const y = $("planoLista").scrollTop; rotaVersaoPedida = j.plano.versao; planoSimbrief = j.plano; aplicarFonte(); $("planoLista").scrollTop = y; }
+    return j;
+  } catch (e) { return { ok: false, mensagem: "Sem resposta do PC" }; }
+}
+async function autoAltLigar(ligado) {
+  autoEspera = Date.now() + 1500;
+  const j = await rotaPost({ acao: "alt_auto", ligado }); aviso(j.mensagem);
+  if (!j.ok) { autoEspera = 0; $("autoAlt").checked = !ligado; }
+}
+async function rotaRestaurar() {
+  if (confirm("Apagar as altitudes mudadas e os pontos acrescentados?")) aviso((await rotaPost({ acao: "restaurar" })).mensagem);
+}
+function folhaAbrir(html) { $("folha").innerHTML = html + `<div class="erro" id="folhaErro"></div>`; $("folhaFundo").classList.add("ativa"); }
+function folhaFechar() { $("folhaFundo").classList.remove("ativa"); $("folha").innerHTML = ""; folhaDados = null; }
+/* manda e, se deu certo, fecha; se não, mostra o motivo na própria folha */
+async function folhaEnviar(corpo) {
+  const erro = $("folhaErro"); erro.textContent = "Enviando…";
+  const j = await rotaPost(corpo);
+  if (j.ok) { folhaFechar(); aviso(j.mensagem); } else if ($("folhaErro")) $("folhaErro").textContent = j.mensagem;
+  return j;
+}
+function abrirPonto(uid) {
+  const k = planoAtual.fixos.findIndex(x => x.uid === uid), f = planoAtual.fixos[k]; if (!f) return;
+  const marca = ["TOC", "TOD"].includes((f.ident || "").toUpperCase()), fim = k === planoAtual.fixos.length - 1;
+  const igual = planoAtual.fixos[k + 1] && planoAtual.fixos[k + 1].alt === f.alt;
+  folhaDados = { uid };
+  folhaAbrir(`<h2>${esc(f.ident)}</h2>
+    <div class="dica">${f.carta ? "Da carta " + esc(f.carta) : f.novo ? "Ponto acrescentado por você" : f.alt_mudada ? "No SimBrief: " + fmt(f.alt_original, 0, " pés") : "Ponto do SimBrief"}</div>
+    <label>Altitude em ${esc(f.ident)} (pés)<input type="number" id="fAlt" inputmode="numeric" min="100" max="49000" step="100" value="${num(f.alt) ? Math.round(f.alt) : ""}"></label>
+    <div class="rota-botoes"><button class="botao ac" onclick="pontoAltitude(false)">Mudar só neste ponto</button>
+      ${igual ? `<button class="botao ac" onclick="pontoAltitude(true)">Mudar neste e nos seguintes em ${fmt(f.alt, 0)}</button>` : ""}
+      ${f.alt_mudada ? `<button class="botao" onclick="folhaEnviar({acao:'altitude',uid:folhaDados.uid,altitude:''})">Voltar à do SimBrief</button>` : ""}</div>
+    <div class="rota-botoes" style="margin-top:14px">${fim ? "" : `<button class="botao" onclick="abrirNovoPonto(folhaDados.uid)">+ Ponto depois deste</button>`}
+      ${marca || fim ? "" : `<button class="botao" onclick="folhaEnviar({acao:'remover',uid:folhaDados.uid})">Tirar da rota</button>`}
+      <button class="botao" onclick="folhaFechar()">Fechar</button></div>`);
+}
+function pontoAltitude(adiante) {
+  if (!$("fAlt").value.trim()) { $("folhaErro").textContent = "Digite a altitude em pés."; return; }
+  folhaEnviar({ acao: "altitude", uid: folhaDados.uid, altitude: $("fAlt").value, adiante });
+}
+function abrirNovoPonto(depois) {
+  const fx = planoAtual.fixos;
+  folhaAbrir(`<h2>Acrescentar um ponto</h2>
+    <label>Nome do ponto<input type="text" id="fNome" autocomplete="off" maxlength="8" placeholder="ex.: JEFFF" style="text-transform:uppercase"></label>
+    <label>Altitude (pés, opcional)<input type="number" id="fAlt" inputmode="numeric" min="100" max="49000" step="100" placeholder="ex.: 3000"></label>
+    <label>Onde entra<select id="fDepois"><option value="">No melhor lugar (menor desvio)</option>
+      ${fx.slice(0, -1).map(f => `<option value="${esc(f.uid)}" ${f.uid === depois ? "selected" : ""}>Depois de ${esc(f.ident)}</option>`).join("")}</select></label>
+    <label>Coordenadas da carta (só se o nome não for achado)<input type="text" id="fCoord" autocomplete="off" placeholder="S22 54.5 W043 12.3"></label>
+    <div id="fCand"></div>
+    <div class="rota-botoes"><button class="botao ac" onclick="novoPonto()">Acrescentar</button><button class="botao" onclick="folhaFechar()">Fechar</button></div>`);
+}
+async function novoPonto(coord) {
+  const j = await folhaEnviar({ acao: "adicionar", nome: $("fNome").value, altitude: $("fAlt").value, depois: $("fDepois").value, coordenadas: coord || $("fCoord").value });
+  if (!j.ok && $("fCand")) $("fCand").innerHTML = (j.candidatos || []).map(c =>
+    `<div class="altq-item"><span><b>${esc(c.nome)}</b> <span class="dica">${esc(c.fonte)} · ${c.lat.toFixed(3)}, ${c.lon.toFixed(3)} · a ${fmt(c.dist, 0, " NM")} do ponto mais perto da rota</span></span>
+      <button class="botao" onclick="novoPonto('${+c.lat}, ${+c.lon}')">Este</button></div>`).join("");
+}
+function abrirAproximacao() {
+  folhaDados = { lista: [] };
+  folhaAbrir(`<h2>Pontos da aproximação</h2><div class="dica">Da base de dados do simulador, a mesma que o MSFS usa para as cartas.</div>
+    <div class="linha-form"><input type="text" id="fIcao" maxlength="8" value="${esc(planoAtual.destino || "")}" style="text-transform:uppercase"><button class="botao ac" onclick="aproxBuscar()">Buscar</button></div>
+    <div id="fAprox"></div><div class="rota-botoes"><button class="botao" onclick="folhaFechar()">Fechar</button></div>`);
+  aproxBuscar();
+}
+async function aproxBuscar() {
+  const fd = folhaDados; $("folhaErro").textContent = "Lendo as cartas do simulador…"; $("fAprox").innerHTML = "";
+  let j; try { j = await (await fetch("/api/aproximacoes?icao=" + encodeURIComponent($("fIcao").value), { cache: "no-store" })).json(); } catch (e) { j = { erro: "Sem resposta do PC", aproximacoes: [] }; }
+  if (folhaDados !== fd || !fd) return;                 /* a folha foi fechada enquanto buscava */
+  $("folhaErro").textContent = j.erro || ""; fd.lista = j.aproximacoes || []; fd.icao = j.icao;
+  if (!fd.lista.length) return;
+  $("fAprox").innerHTML = `<label>Aproximação<select id="fA" onchange="aproxTransicoes()">${fd.lista.map((a, i) => `<option value="${i}">${esc(a.nome)}</option>`).join("")}</select></label>
+    <label>Entrada (transição)<select id="fT" onchange="aproxPontos()"></select></label><div id="fPts"></div>
+    <div class="rota-botoes"><button class="botao ac" onclick="aproxPor()">Pôr todos na rota</button></div>`;
+  aproxTransicoes();
+}
+function aproxTransicoes() {
+  const a = folhaDados.lista[+$("fA").value];
+  $("fT").innerHTML = a.transicoes.map((t, i) => `<option value="${i}">${esc(t.nome)}</option>`).join("") + `<option value="">Sem transição (só a final)</option>`;
+  /* já escolhe a entrada que está na rota */
+  const naRota = new Set(planoAtual.fixos.map(f => f.ident)), i = a.transicoes.findIndex(t => naRota.has(t.pontos[0].nome));
+  $("fT").value = i >= 0 ? i : (a.transicoes.length ? 0 : ""); aproxPontos();
+}
+function aproxPontos() {
+  const a = folhaDados.lista[+$("fA").value], t = $("fT").value, pts = (t === "" ? [] : a.transicoes[+t].pontos).slice();
+  a.pontos.forEach(p => { if (pts.length && pts[pts.length - 1].nome === p.nome) pts[pts.length - 1] = { ...p, alt: p.alt ?? pts[pts.length - 1].alt }; else pts.push(p); });
+  folhaDados.pts = pts;
+  $("fPts").innerHTML = pts.map((p, i) => `<div class="altq-item"><span><b>${esc(p.nome)}</b> <span class="dica">${num(p.alt) ? p.alt + " pés" : "sem altitude na carta"}</span></span>
+    <button class="botao" onclick="aproxUm(${i})">Só este</button></div>`).join("");
+}
+function aproxPor() { const t = $("fT").value; folhaEnviar({ acao: "aproximacao", icao: folhaDados.icao, aproximacao: +$("fA").value, transicao: t === "" ? null : +t }); }
+async function aproxUm(i) {                             /* fica na folha, para pôr outros */
+  const p = folhaDados.pts[i], j = await rotaPost({ acao: "adicionar", nome: p.nome, altitude: p.alt ?? "", coordenadas: `${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}` });
+  if ($("folhaErro")) $("folhaErro").textContent = j.ok ? "" : j.mensagem; if (j.ok) aviso(j.mensagem);
 }
 async function vOpcao(corpo) {
   try { const j = await (await fetch("/api/opcoes", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -1871,7 +2003,9 @@ function desenhar(s) {
     const g = s.gps || {}, chave = [g.ant_id, g.prox_id, g.destino, Math.round((g.prox_dist || 0) * 10), Math.round(g.dist_destino || 0)].join(":");
     if (chave !== desenhar._chave) { desenhar._chave = chave; desenharPlanoGps(); }
   }
-  if (telaAtual === "plano") desenharAltq("r", s);
+  if (planoSimbrief && num(s.plano_versao) && s.plano_versao !== planoSimbrief.versao && s.plano_versao !== rotaVersaoPedida) {
+    rotaVersaoPedida = s.plano_versao; carregarPlano(false); }          /* mudou em outra tela */
+  if (telaAtual === "plano") { desenharAltq("r", s); desenharRotaFerr(); }
   if (telaAtual === "plano" && planoAtual) {
     const chave = s.plano_indice + ":" + Math.round((s.dist || 0) * 2);
     if (chave !== desenhar._chave) { desenhar._chave = chave; const y = $("planoLista").scrollTop; desenharPlano(); $("planoLista").scrollTop = y; }

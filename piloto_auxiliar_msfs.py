@@ -34,6 +34,10 @@ Faz duas coisas ao mesmo tempo:
 7. Altitude e QNH (altitude_qnh.py): a tela troca a altitude selecionada no piloto
    automático e a pressão do altímetro, na hora ou depois de passar por um ponto.
 
+   Na rota do SimBrief (edicao_rota.py) dá para mudar a altitude de cada ponto e acrescentar
+   pontos, inclusive os das cartas de aproximação (pontos_msfs.py). Com a chave "Ajustar a
+   altitude em cada ponto" ligada, o seletor recebe a altitude do próximo ponto a cada passagem.
+
 8. Piloto automático desligou em voo: alarme, 1x e PAUSA o simulador (AP_PAUSAR; chave
    na tela Voo). Não pausa perto do destino nem perto do chão, para não atrapalhar o pouso.
 
@@ -53,7 +57,7 @@ import threading
 
 # ---------------- Segundo plano (aberto pelo atalho, sem a janela preta) ----------------
 SEM_JANELA = "--segundo-plano" in sys.argv or sys.stdout is None
-VERSAO = "01/01-d · pausa mais rápida quando o piloto automático desliga"     # aparece na tela Voo: confere se a versão nova está rodando
+VERSAO = "01/01-e · altitude em cada ponto e pontos a mais na rota"     # aparece na tela Voo: confere se a versão nova está rodando
 ARQUIVO_REGISTRO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flightbag.log")
 
 
@@ -110,6 +114,8 @@ import dados_decea as decea
 import atc_msfs
 import airbus_inibuilds as ini
 import altitude_qnh
+import edicao_rota
+import pontos_msfs
 
 from SimConnect import SimConnect, AircraftRequests, AircraftEvents
 
@@ -474,7 +480,9 @@ def seguir_plano(d):
     # posição na rota: índice, em plano_ativo(), do próximo ponto (len = passou do último)
     preparar_curva(d, rota, j, dist, xtk, decl)
     k = j - (len(rota) - len(fixos))
-    d["plano_prox_k"] = k + 1 if t > 1 and j == len(rota) - 1 else k
+    passou_do_fim = t > 1 and j == len(rota) - 1
+    d["plano_prox_k"] = k + 1 if passou_do_fim else k
+    d["plano_prox_uid"] = "fim" if passou_do_fim else b.get("uid")
     d["fonte"] = "SimBrief" if PLANO_ESCOLHA["tipo"] == "simbrief" else ".PLN"
     d["prox_pelo_plano"] = True
 
@@ -765,6 +773,234 @@ def pedir_altitude(corpo):
     if passou_pela_rota(ULTIMO.get("d") or {}, p):
         return False, f"O avião já passou por {p['nome']}."
     return GATILHOS.acrescentar(p, alt, qnh)
+
+
+# ---- Mudanças na rota do SimBrief: altitude dos pontos, pontos a mais, ajuste ponto a ponto ----
+EDICAO = edicao_rota.Edicao(os.path.join(os.path.dirname(os.path.abspath(__file__)), "edicoes_rota.json"))
+ALT_AUTO = {"ligado": False, "alt": None, "ponto": None, "situacao": ""}   # ajuste em cada ponto
+ALT_AUTO_FIRME_S = 1.5          # s reais com o mesmo próximo ponto antes de trocar a altitude
+OUTRO_LUGAR_NM = 100            # dois pontos com o mesmo nome: escolhe sozinho se o outro fica isto mais longe
+
+
+def proximo_da_rota():
+    """Índice, no plano do SimBrief, do próximo ponto do avião. 0 no chão, desconectado ou fora da rota."""
+    d = ULTIMO.get("d") or {}
+    if SESSAO["estado"] != "conectado" or d.get("chao") is not False or PLANO_ESCOLHA["tipo"] != "simbrief":
+        return 0
+    if d.get("plano_prox_uid") == "fim":
+        return len(EDICAO.itens)
+    return EDICAO.indice(d.get("plano_prox_uid")) or 0
+
+
+def adotar_plano(novo):
+    """O plano com as mudanças passa a valer no programa inteiro."""
+    antes = (plano["dados"] or {}).get("fixos") or []
+    plano["dados"], plano["indice"] = novo, 0
+    if PONTO_PARADA["modo"] == "pontos" and PLANO_ESCOLHA["tipo"] != "pln" and antes:
+        # parada no N-ésimo ponto: continua no mesmo ponto, que pode ter mudado de número
+        uid = antes[min(PONTO_PARADA["qtd"], len(antes)) - 1].get("uid")
+        k = next((i for i, f in enumerate(novo["fixos"]) if f["uid"] == uid), None)
+        if k is None:
+            k = min(PONTO_PARADA["qtd"], len(novo["fixos"])) - 1
+        f = novo["fixos"][k]
+        PONTO_PARADA.update(qtd=k + 1, lat=f.get("lat"), lon=f.get("lon"), fonte=f.get("ident") or "")
+
+
+def candidatos_a_ponto(nome):
+    """Pontos com esse nome: cartas já lidas, base do simulador, VOR/NDB e aeroportos.
+    Devolve (lista com "dist" = NM até a rota, do mais perto ao mais longe; aviso ou None)."""
+    dados, achados, aviso = plano["dados"], [], None
+    for icao in (dados.get("destino"), dados.get("alternado"), dados.get("origem")):
+        for a in pontos_msfs.guardadas(icao):
+            for p in a["pontos"] + [x for t in a["transicoes"] for x in t["pontos"]]:
+                if p["nome"] == nome:
+                    achados.append({"nome": nome, "lat": p["lat"], "lon": p["lon"], "fonte": f"carta de {icao}"})
+    if SESSAO["estado"] == "conectado":
+        try:
+            achados += [{"nome": nome, "lat": p["lat"], "lon": p["lon"], "fonte": "simulador"}
+                        for p in pontos_msfs.procurar(nome)]
+        except (pontos_msfs.ErroPontos, OSError) as ex:
+            aviso = str(ex)
+    else:
+        aviso = "Sem o simulador conectado, só procuro VOR, NDB e aeroportos."
+    if BASE.pronta:
+        achados += [{"nome": nome, "lat": n[3], "lon": n[4], "fonte": n[2]} for n in BASE.navaids if n[0] == nome]
+        ap = BASE.aeroportos.get(nome)
+        if ap:
+            achados.append({"nome": nome, "lat": ap["lat"], "lon": ap["lon"], "fonte": "aeroporto"})
+    else:
+        garantir_bases()
+    unicos = []
+    for p in achados:
+        if all(distancia_nm(p["lat"], p["lon"], u["lat"], u["lon"]) > edicao_rota.MESMO_PONTO_NM for u in unicos):
+            unicos.append(dict(p, dist=edicao_rota.afastamento(p, dados["fixos"])))
+    return sorted(unicos, key=lambda p: p["dist"]), aviso
+
+
+def _acrescentar_ponto(corpo, resposta):
+    nome = re.sub(r"[^A-Z0-9]", "", str(corpo.get("nome") or "").upper())[:8]
+    if not nome:
+        raise ValueError("Digite o nome do ponto.")
+    alt = edicao_rota.ler_altitude(corpo.get("altitude"))
+    if str(corpo.get("coordenadas") or "").strip():
+        lat, lon = edicao_rota.ler_coordenadas(str(corpo["coordenadas"]))
+        p = {"nome": nome, "lat": lat, "lon": lon}
+    else:
+        achados, aviso = candidatos_a_ponto(nome)
+        if not achados:
+            raise ValueError(f"Não achei {nome}. {aviso or ''} Confira o nome ou digite as coordenadas da carta.")
+        if len(achados) > 1 and achados[1]["dist"] - achados[0]["dist"] < OUTRO_LUGAR_NM:
+            resposta["candidatos"] = achados[:6]
+            raise ValueError(f"Há mais de um {nome}. Escolha qual.")
+        p = achados[0]
+    with EDICAO.trava:
+        primeiro, fixos = proximo_da_rota(), plano["dados"]["fixos"]
+        if any(edicao_rota.ident(f) == nome and edicao_rota.tem_posicao(f)
+               and distancia_nm(f["lat"], f["lon"], p["lat"], p["lon"]) < edicao_rota.MESMO_PONTO_NM
+               for f in fixos[primeiro:]):
+            raise ValueError(f"{nome} já está na rota. Toque nele para mudar a altitude.")
+        if corpo.get("depois"):
+            k = EDICAO.indice(corpo["depois"])
+            if k is None:
+                raise ValueError("A rota mudou. Tente de novo.")
+            k += 1
+            if k < primeiro:
+                raise ValueError("O avião já passou dessa parte da rota.")
+            if k > EDICAO.ultimo(fixos):
+                raise ValueError("Não dá para pôr um ponto depois do destino.")
+        else:
+            k = EDICAO.melhor_lugar(p, fixos, primeiro)
+        EDICAO.por(k, p, alt)
+        adotar_plano(EDICAO.concluir())
+        antes = plano["dados"]["fixos"][k - 1]["ident"] if k else plano["dados"].get("origem")
+    longe = edicao_rota.afastamento(p, fixos)
+    return (f"{nome} entrou na rota depois de {antes}"
+            + (f", com {alt} pés." if alt else ", sem altitude.")
+            + (f" ATENÇÃO: fica a {longe:.0f} NM dos outros pontos." if longe > OUTRO_LUGAR_NM else ""))
+
+
+def _acrescentar_aproximacao(corpo):
+    icao = str(corpo.get("icao") or "").upper()
+    try:
+        a = pontos_msfs.guardadas(icao)[int(corpo["aproximacao"])]
+        t = corpo.get("transicao")
+        trans = None if t is None else a["transicoes"][int(t)]
+    except (KeyError, IndexError, TypeError, ValueError):
+        raise ValueError("Busque as aproximações de novo.") from None
+    if icao != (plano["dados"].get("destino") or "").upper():
+        raise ValueError(f"A rota vai para {plano['dados'].get('destino')}: a aproximação tem que ser de lá. "
+                         "Para outro aeroporto, acrescente os pontos um a um.")
+    pontos = list(trans["pontos"]) if trans else []
+    for p in a["pontos"]:
+        if pontos and pontos[-1]["nome"] == p["nome"]:      # a transição termina onde a final começa
+            pontos[-1] = dict(p, alt=p["alt"] or pontos[-1]["alt"])
+        else:
+            pontos.append(p)
+    with EDICAO.trava:
+        novos, ja, tirados = EDICAO.por_aproximacao(pontos, f"{icao} {a['nome']}", proximo_da_rota())
+        adotar_plano(EDICAO.concluir())
+    return (f"{a['nome']} de {icao}: {novos} pontos entraram na rota"
+            + (", a partir do ponto que já estava nela" if ja else "")
+            + (f". Saíram {', '.join(tirados)}, que ficavam depois dele" if tirados else "") + ".")
+
+
+def buscar_aproximacoes(icao):
+    """Aproximações do aeroporto, da base do simulador. Devolve {icao, aproximacoes, erro}."""
+    icao = re.sub(r"[^A-Z0-9]", "", (icao or "").upper())[:8]
+    lista, erro = pontos_msfs.guardadas(icao), None
+    if not icao:
+        erro = "Digite o código do aeroporto."
+    elif not lista and SESSAO["estado"] != "conectado":
+        erro = "Conecte ao simulador: as cartas vêm da base de dados dele."
+    elif not lista:
+        try:
+            lista = pontos_msfs.aproximacoes(icao)
+            erro = None if lista else f"O simulador não informou nenhuma aproximação para {icao}."
+        except pontos_msfs.ErroPontos as ex:
+            erro = str(ex)
+        except Exception as ex:
+            erro = f"Não consegui ler as cartas do simulador: {ex}"
+        print(f"{datetime.now():%H:%M:%S} Aproximações de {icao}: {len(lista)} {erro or ''}", flush=True)
+    return {"icao": icao, "aproximacoes": lista, "erro": erro}
+
+
+def mudar_rota(corpo):
+    """Pedido da tela Rota. Devolve {ok, mensagem, plano, candidatos?}."""
+    resposta = {"ok": False}
+    acao = corpo.get("acao")
+    try:
+        if acao == "alt_auto":
+            resposta["mensagem"] = ligar_altitude_automatica(bool(corpo.get("ligado")))
+        elif not plano["dados"]:
+            raise ValueError("Carregue o plano do SimBrief primeiro.")
+        elif acao == "adicionar":
+            resposta["mensagem"] = _acrescentar_ponto(corpo, resposta)
+        elif acao == "aproximacao":
+            resposta["mensagem"] = _acrescentar_aproximacao(corpo)
+        elif acao == "restaurar":
+            with EDICAO.trava:
+                adotar_plano(EDICAO.restaurar())
+            resposta["mensagem"] = "A rota voltou a ser a do SimBrief."
+        elif acao in ("altitude", "remover"):
+            with EDICAO.trava:
+                resposta["mensagem"] = _mudar_ponto(acao, corpo)
+        else:
+            raise ValueError("Pedido desconhecido.")
+        resposta["ok"] = True
+        registrar("Rota: " + resposta["mensagem"], VERDE)
+    except ValueError as ex:
+        resposta["mensagem"] = str(ex)
+    resposta["plano"] = plano["dados"]
+    return resposta
+
+
+def _mudar_ponto(acao, corpo):
+    fixos, k, primeiro = plano["dados"]["fixos"], EDICAO.indice(corpo.get("uid")), proximo_da_rota()
+    if k is None:
+        raise ValueError("Esse ponto não está mais na rota.")
+    nome = fixos[k].get("ident") or "?"
+    while 0 < primeiro <= len(fixos) and edicao_rota.ident(fixos[primeiro - 1]) in edicao_rota.NAO_TIRA:
+        primeiro -= 1                       # TOC/TOD da perna atual: ainda dá para mudar
+    if k < primeiro:
+        raise ValueError(f"O avião já passou por {nome}.")
+    if acao == "remover":
+        if edicao_rota.ident(fixos[k]) in edicao_rota.NAO_TIRA or k >= EDICAO.ultimo(fixos):
+            raise ValueError(f"{nome} não pode sair da rota.")
+        del EDICAO.itens[k]
+        adotar_plano(EDICAO.concluir())
+        return f"{nome} saiu da rota."
+    alt = edicao_rota.ler_altitude(corpo.get("altitude"))
+    n = EDICAO.mudar_altitude(k, alt, bool(corpo.get("adiante")))
+    adotar_plano(EDICAO.concluir())
+    if alt is None:
+        return f"{nome}: " + ("sem altitude." if fixos[k].get("novo") else "altitude do SimBrief de volta.")
+    return f"{nome}: {alt} pés" + (f", e mais {n - 1} ponto(s) seguintes no mesmo nível." if n > 1 else ".")
+
+
+def ligar_altitude_automatica(ligar):
+    if ligar and not plano["dados"]:
+        raise ValueError("Carregue o plano do SimBrief primeiro.")
+    if ligar and PLANO_ESCOLHA["tipo"] != "simbrief":
+        raise ValueError("Escolha SimBrief como fonte da rota para usar o ajuste ponto a ponto.")
+    ALT_AUTO.update(ligado=ligar, alt=None, ponto=None, situacao="")
+    return ("Ajuste da altitude em cada ponto LIGADO: o seletor recebe a altitude do próximo ponto."
+            if ligar else "Ajuste da altitude em cada ponto DESLIGADO.")
+
+
+def altitude_do_proximo(d):
+    """(altitude, ponto, situação) para o ajuste ponto a ponto. Altitude None = não mexer."""
+    if PLANO_ESCOLHA["tipo"] != "simbrief" or not plano["dados"]:
+        return None, None, "parado: a fonte da rota não é o SimBrief"
+    if not d.get("prox_pelo_plano"):
+        return None, None, "parado: avião longe da rota" if d.get("plano_longe") else "esperando a posição do avião"
+    fixos = plano["dados"]["fixos"]
+    k = next((i for i, f in enumerate(fixos) if f["uid"] == d.get("plano_prox_uid")), None)
+    if k is None:
+        return None, None, "fim da rota"
+    alt, f = edicao_rota.altitude_a_seguir(fixos, k, plano["dados"].get("destino"), d["prox_dist"])
+    if alt is None:
+        return None, None, "sem mais altitudes até o destino: fica a atual"
+    return alt, f, ""
 
 
 def distancia_ponto_parada(d):
@@ -2362,9 +2598,11 @@ def obter_plano(forcar=False):
     if forcar or (plano["dados"] is None and time.time() - plano["momento"] > 60):
         plano["momento"] = time.time()
         try:
-            plano["dados"] = carregar_plano_simbrief(usuario)
+            novo, perdidas = EDICAO.abrir(carregar_plano_simbrief(usuario))
+            adotar_plano(novo)
             plano["erro"] = None
-            plano["indice"] = 0
+            if perdidas:
+                registrar("Plano novo do SimBrief: as mudanças feitas na rota anterior foram apagadas.", AMARELO)
         except Exception as ex:
             plano["erro"] = f"Não consegui baixar o plano do SimBrief: {ex}"
     return plano
@@ -2633,6 +2871,7 @@ def estado_para_web(endereco):
         "tempo_sim": d.get("tempo_sim"),
         "chao": d.get("chao"),
         "altitude": dict(AJUSTE_VISTO, gatilhos=GATILHOS.para_web()),
+        "alt_auto": dict(ALT_AUTO), "plano_versao": (dados_plano or {}).get("versao"),
         "eventos": eventos_para_web(),
     }
 
@@ -2781,6 +3020,8 @@ def iniciar_servidor_web():
                         self.responder(200, CARTAS.pdf((q.get("id") or [""])[0]), "application/pdf")
                     except Exception as ex:
                         self.responder(404, f"Não consegui abrir a carta: {ex}", "text/plain; charset=utf-8")
+                elif url.path == "/api/aproximacoes":
+                    self.responder(200, buscar_aproximacoes((parse_qs(url.query).get("icao") or [""])[0]))
                 elif url.path == "/api/pln":
                     self.responder(200, obter_pln())
                 elif url.path == "/api/painel":
@@ -2870,6 +3111,13 @@ def iniciar_servidor_web():
                     registrar(msg, VERDE)
                 avisar_mudanca()
                 self.responder(200, {"ok": ok, "mensagem": msg})
+            elif self.path == "/api/rota":
+                try:
+                    res = mudar_rota(corpo)
+                except Exception as ex:
+                    res = {"ok": False, "mensagem": f"Não consegui: {ex}", "plano": plano["dados"]}
+                avisar_mudanca()
+                self.responder(200, res)
             elif self.path == "/api/opcoes":
                 if "taxa_manual" in corpo and bool(corpo["taxa_manual"]) != TAXA_MANUAL["sim"]:
                     if SESSAO["estado"] == "conectado":
@@ -3260,6 +3508,30 @@ def main():
         elif taxa is not None:
             e["conferir_1x"] = None
 
+    def ajustar_altitude_no_ponto(d, e):
+        """Ajuste ponto a ponto: quando o próximo ponto (ou a altitude dele) muda, gira o seletor.
+        Só manda na mudança: se o jogador girar o botão, vale o dele até o ponto seguinte."""
+        if not ALT_AUTO["ligado"]:
+            e["alt_ponto"] = e["alt_ponto_novo"] = None
+            return
+        alt, f, situacao = altitude_do_proximo(d)
+        ALT_AUTO.update(alt=alt, ponto=f and f.get("ident"), situacao=situacao)
+        if alt is None:
+            e["alt_ponto_novo"] = None
+            return
+        novo = (f["uid"], alt)
+        if novo == e.get("alt_ponto"):
+            e["alt_ponto_novo"] = None
+            return
+        visto = e.get("alt_ponto_novo")
+        if not visto or visto[0] != novo:               # espera firmar: a perna pode oscilar no ponto
+            e["alt_ponto_novo"] = (novo, time.time())
+        elif time.time() - visto[1] >= ALT_AUTO_FIRME_S:
+            mesma_alt = e.get("alt_ponto") and e["alt_ponto"][1] == alt
+            e["alt_ponto"], e["alt_ponto_novo"] = novo, None
+            if not mesma_alt:                           # cruzeiro: não repete o comando em cada ponto
+                comandos.pedir(alt, None, f"para {f.get('ident')}")
+
     def vigiar_altitude(d, e):
         """Trocas de altitude e QNH: pedidos da tela e gatilhos por ponto."""
         while PEDIDOS["altitude"]:
@@ -3282,9 +3554,12 @@ def main():
             e["gat_chao_desde"] = e.get("gat_chao_desde") or time.time()
             if time.time() - e["gat_chao_desde"] > 10:
                 e["gat_no_ar"] = False
+                if ALT_AUTO["ligado"]:
+                    registrar("Pouso: " + ligar_altitude_automatica(False), AMARELO)
                 n = GATILHOS.limpar()
                 if n:
                     registrar(f"Pouso: {n} gatilho(s) de altitude/QNH que sobraram foram apagados.", AMARELO)
+        ajustar_altitude_no_ponto(d, e)
         comandos.ciclo()
         AJUSTE_VISTO.update(alt=comandos.alt, qnh=comandos.qnh, std=comandos.std)
 
