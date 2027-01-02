@@ -57,7 +57,7 @@ import threading
 
 # ---------------- Segundo plano (aberto pelo atalho, sem a janela preta) ----------------
 SEM_JANELA = "--segundo-plano" in sys.argv or sys.stdout is None
-VERSAO = "02/01-f · detecta balanço lento e tolera falha curta de leitura"     # aparece na tela Voo: confere se a versão nova está rodando
+VERSAO = "02/01-g · subir e descer sozinho vale ao ligar no meio do voo"     # aparece na tela Voo: confere se a versão nova está rodando
 ARQUIVO_REGISTRO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flightbag.log")
 
 
@@ -1149,9 +1149,12 @@ def mudar_vertical(corpo):
         return True, "Teste enviado. Acompanhe o resultado aqui."
     if "ligado" not in corpo:
         return False, "Pedido desconhecido."
+    if corpo["ligado"] and not VERTICAL["ligado"]:
+        PEDIDOS["vertical_agora"] = True        # o laço vê se já há uma altitude para alcançar
+        VERTICAL["resultado"] = ""
     VERTICAL["ligado"] = bool(corpo["ligado"])
     msg = ("Subir e descer sozinho em cada ponto: " +
-           ("LIGADO, vale a partir da próxima troca de altitude." if VERTICAL["ligado"] else "DESLIGADO."))
+           ("LIGADO. Se o ponto atual já pede outra altitude, começa agora." if VERTICAL["ligado"] else "DESLIGADO."))
     registrar(msg, VERDE if VERTICAL["ligado"] else AMARELO)
     return True, msg
 
@@ -2356,7 +2359,7 @@ SESSAO = {"estado": "desconectado", "mensagem": "Prepare o voo e conecte ao simu
 PLANO_ESCOLHA = {"tipo": "gps", "arquivo": None, "destino": None, "versao": 0}
 PEDIDOS = {"despausar": False, "hdg_auto": False, "alternar_pausa": False, "alternar_manual": False,
            "acoes": [], "taxa_passos": [],
-           "vertical_teste": False,
+           "vertical_teste": False, "vertical_agora": False,
            "altitude": []}   # altitude: (pés, hPa) pedidos pela tela; taxa_passos: "mais"/"menos" (botões, só na taxa manual)
 # comandos de cabine que o tablet pode mandar (nome no tablet -> evento do simulador, texto)
 ACOES_CABINE = {
@@ -3690,7 +3693,7 @@ def main():
             print(f"Não consegui salvar o comando de subida/descida: {ex}", flush=True)
 
     PEDIDOS["altitude"].clear()
-    PEDIDOS["vertical_teste"] = False
+    PEDIDOS["vertical_teste"] = PEDIDOS["vertical_agora"] = False
     VERTICAL["resultado"] = ""
     comandos = e["comandos"] = altitude_qnh.Comandos(sm, ae, avisar_ajuste)
     passagem_std, volta_qnh = altitude_qnh.PassagemSTD(), altitude_qnh.VoltaQNH()
@@ -3858,6 +3861,23 @@ def main():
         if VERTICAL["ligado"]:
             vertical.pedir(alt, motivo)
 
+    def iniciar_ao_ligar(d, e):
+        """Chave ligada no meio do voo: o seletor pode já ter recebido a altitude deste ponto, e ela
+        só seria mandada de novo na próxima troca. Começa agora, se o seletor ainda está nela."""
+        if e.get("alt_ponto_novo") or "alt" in comandos.pendentes:
+            return                              # há uma troca a caminho: espera ela terminar
+        PEDIDOS["vertical_agora"] = False
+        if not VERTICAL["ligado"] or d.get("chao") is not False or not e.get("alt_ponto") or vertical.pedido:
+            return
+        alvo = e["alt_ponto"][1]
+        comandos.ler_altitude()
+        if comandos.alt is None or abs(comandos.alt - alvo) > 50:
+            lido = "não foi lido" if comandos.alt is None else f"está em {comandos.alt:.0f} pés"
+            avisar_vertical(f"O seletor {lido}, não nos {alvo} pés do ponto atual: não iniciei nada. "
+                            "Vale a partir da próxima troca.", "meio")
+        else:
+            vertical.pedir(alvo, "ponto atual")
+
     def reduzir_para_manobra(d, e):
         """Como na curva: desce direto para TAXA_MANOBRA ANTES de trocar o modo vertical."""
         taxa = t = d.get("taxa") or 1
@@ -3973,6 +3993,8 @@ def main():
                 avisar_vertical("Teste: não consegui ler a altitude selecionada.", "ruim")
             else:
                 vertical.pedir(round(comandos.alt), "teste", teste=True)
+        if PEDIDOS["vertical_agora"]:
+            iniciar_ao_ligar(d, e)
         vertical.ciclo(d, lambda: ler(aq, "PLANE_ALT_ABOVE_GROUND"), SUBIR_DESCER_ALTURA_FT,
                        lambda: reduzir_para_manobra(d, e))
         VERTICAL.update(vertical.para_web())

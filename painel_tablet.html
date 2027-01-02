@@ -1278,7 +1278,7 @@ function desenharRotaFerr() {
     : a.situacao ? "Ligado · " + a.situacao
     : num(a.alt) ? `Ligado · seletor em ${a.alt} pés para ${a.ponto}.${v.ligado ? "" : " Você ainda inicia a subida ou a descida."}` : "Ligado · esperando o avião";
   if (Date.now() > vertEspera) $("vertAuto").checked = !!v.ligado;
-  $("vertTxt").textContent = !v.ligado ? "Desligado. Ligado, o piloto automático começa a subir ou descer quando o seletor muda num ponto."
+  $("vertTxt").textContent = !v.ligado ? "Desligado. Ligado, o piloto automático começa a subir ou descer quando o seletor muda num ponto. Pode ligar no meio do voo: se o ponto atual já pede outra altitude, começa na hora."
     : !a.ligado && !((estado.altitude || {}).gatilhos || []).length ? "Ligado, mas nada muda a altitude ainda: ligue também o ajuste acima."
     : v.resultado || "Ligado · esperando a próxima troca de altitude.";
   $("vertCmd").textContent = v.testando ? v.resultado || "Testando…" : !v.ligado && v.resultado ? v.resultado
