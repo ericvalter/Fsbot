@@ -3,7 +3,8 @@ Altitude selecionada no piloto automático e pressão do altímetro (QNH).
 
 - Comandos: troca a altitude ou o QNH e confere, nos ciclos seguintes, se o avião aceitou.
 - Gatilhos: guarda a troca para depois de o avião passar por um ponto.
-- PassagemSTD: percebe a hora de passar o altímetro para STD na subida.
+- PassagemSTD e VoltaQNH: percebem a hora de passar o altímetro para STD na subida e de
+  voltar ao QNH do destino na descida.
 
 Os Airbus da iniBuilds (A321LR, A400M...) ignoram o evento padrão de altitude: nesses aviões
 o valor é escrito no knob do próprio avião ("L:INI_ALTITUDE_DIAL").
@@ -28,6 +29,9 @@ SAIR_DO_STD = "INI_1_ALTIMETER_PUSH_COMMAND"    # apertar o botão do altímetro
 IR_PARA_STD = "INI_1_ALTIMETER_PULL_COMMAND"    # puxar o botão do altímetro: QNH -> STD
 STD_HPA = 1013.25
 STD_MIN, STD_MAX = 1000, 45000      # pés: limites da altitude em que passa para STD
+DESCIDA_FPM = -300                  # descendo mais rápido que isto...
+DESCIDA_FT = 300                    # ... e já tendo descido isto = descida de verdade
+METAR_FOLGA_HPA = 4                 # METAR do destino mais longe que isto da pressão do simulador não vale
 STD_REARMA_FT = 1500                # a troca para STD muda a altitude indicada em até ~1000 pés
 
 ESPERA_CONFIRMAR_S = 2.5    # s reais até decidir que o avião não aceitou
@@ -167,12 +171,13 @@ class PassagemSTD:
     se o jogador voltar ao QNH lá em cima, vale o dele até descer e subir de novo."""
 
     def __init__(self):
-        self._limite, self._feito, self._vistas = None, False, 0
+        self._limite = None
+        self.rearmar()
 
     def rearmar(self):
-        self._feito, self._vistas = False, 0
+        self._feito, self._vistas, self._abaixo = False, 0, False
 
-    def passou(self, alt_indicada, limite):
+    def passou(self, alt_indicada, limite, descendo=False):
         """limite em pés, ou None com a função desligada. True na hora de mudar."""
         if limite != self._limite:          # ligou, desligou ou mudou a altitude: começa de novo
             self._limite = limite
@@ -181,14 +186,64 @@ class PassagemSTD:
             return False
         if alt_indicada < limite:
             self._vistas = 0
+            self._abaixo = True
             if alt_indicada < limite - STD_REARMA_FT:
                 self._feito = False
+            return False
+        if descendo and not self._abaixo:   # conectou ou ligou no meio da descida: não é subida
+            self._vistas = 0
             return False
         self._vistas += 1                   # duas leituras: uma isolada pode ser erro
         if self._feito or self._vistas < 2:
             return False
         self._feito = True
         return True
+
+
+class VoltaQNH:
+    """Diz, uma vez por descida, quando o avião passou para baixo da altitude escolhida.
+    Só arma depois de ver o avião acima dela, ou depois do STD automático da subida: assim o
+    1013 com que alguns aviões começam o voo não é confundido com STD."""
+
+    def __init__(self):
+        self._limite = None
+        self.desarmar()
+
+    def desarmar(self):
+        self._armado, self._topo, self._vistas = False, None, 0
+
+    def armar(self):
+        self._armado = True
+
+    def passou(self, alt_indicada, alt_real, vs, limite):
+        """alt_real (sem altímetro) mede quanto desceu: a indicada pula na troca para STD."""
+        if limite != self._limite:
+            self._limite, self._vistas = limite, 0
+        if limite is None or None in (alt_indicada, alt_real, vs):
+            return False
+        self._topo = alt_real if self._topo is None else max(self._topo, alt_real)
+        if alt_indicada >= limite:
+            self._armado, self._vistas = True, 0
+            return False
+        if not self._armado or vs > DESCIDA_FPM or self._topo - alt_real < DESCIDA_FT:
+            self._vistas = 0
+            return False
+        self._vistas += 1
+        if self._vistas < 2:
+            return False
+        self.desarmar()
+        return True
+
+
+def escolher_qnh(metar, simulador):
+    """QNH para a descida: o METAR do destino, ou a pressão do simulador onde o avião está se o
+    METAR falta ou não combina com ela (clima do simulador diferente do real).
+    Devolve (hPa ou None, de onde veio)."""
+    metar, simulador = [v if isinstance(v, (int, float)) and QNH_MIN <= v <= QNH_MAX else None
+                        for v in (metar, simulador)]
+    if metar is not None and (simulador is None or abs(metar - simulador) <= METAR_FOLGA_HPA):
+        return metar, "METAR"
+    return simulador, "simulador"
 
 
 class Comandos:
@@ -261,6 +316,11 @@ class Comandos:
                                  "depois": None, "std": True}
         self._enviar("qnh")
         return True
+
+    def em_std(self):
+        """Leitura na hora: o altímetro está em STD?"""
+        self._ler_qnh()
+        return self._em_std()
 
     def _em_std(self):
         if self._ir_std is not None:

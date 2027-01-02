@@ -1212,9 +1212,11 @@ function montarAltq() {
         <label>ou depois de passar por<input id="${p}AltPonto" type="text" list="altqPontos" placeholder="ponto da rota" autocomplete="off" style="text-transform:uppercase"></label>
         <button class="botao ac" onclick="altqEnviar('${p}', true)">Programar</button></div>
       <div id="${p}AltLista"></div>
-      <div class="std-linha"><label class="chave"><input type="checkbox" id="${p}StdAuto" onchange="stdMudar('${p}', { std_auto: this.checked })"><span></span>
-        <div><b>STD automático na subida</b><div class="dica">Passa o altímetro para STD acima de:</div></div></label>
-        <label class="std-alt"><input id="${p}StdAlt" type="number" inputmode="numeric" min="1000" max="45000" step="500" onchange="stdMudar('${p}', { std_altitude: this.value })"> pés</label></div>
+      ${[["std", "Std", "STD automático na subida", "Passa o altímetro para STD acima de:"],
+         ["qnh", "Dest", "QNH do destino na descida", "Sai do STD abaixo de:"]].map(([k, id, t, dica]) => `
+      <div class="std-linha"><label class="chave"><input type="checkbox" id="${p}${id}Auto" onchange="stdMudar('${p}', { ${k}_auto: this.checked })"><span></span>
+        <div><b>${t}</b><div class="dica">${dica}</div></div></label>
+        <label class="std-alt"><input id="${p}${id}Alt" type="number" inputmode="numeric" min="1000" max="45000" step="500" onchange="stdMudar('${p}', { ${k}_altitude: this.value })"> pés</label></div>`).join("")}
       <div class="dica">Preencha um dos dois ou ambos. <b>Mudar agora</b> só gira o seletor de altitude: você inicia a subida ou a descida. Nas trocas programadas, o avião começa sozinho se <b>Subir e descer sozinho</b> estiver ligado na tela Rota.</div>`;
   });
 }
@@ -1241,8 +1243,10 @@ function desenharAltq(p, s) {
   $(p + "AltAgora").textContent = fmt(a.alt, 0, " pés");
   $(p + "QnhAgora").textContent = a.std ? "STD" : num(a.qnh) ? `${a.qnh.toFixed(0)} hPa (${(a.qnh / 33.8639).toFixed(2)})` : "---";
   if (Date.now() > stdEspera && "std_auto" in a) {
-    $(p + "StdAuto").checked = a.std_auto;
-    if (document.activeElement !== $(p + "StdAlt")) $(p + "StdAlt").value = a.std_altitude;
+    [["std", "Std"], ["qnh", "Dest"]].forEach(([k, id]) => {
+      $(p + id + "Auto").checked = a[k + "_auto"];
+      if (document.activeElement !== $(p + id + "Alt")) $(p + id + "Alt").value = a[k + "_altitude"];
+    });
   }
   const h = lista.map(g => `<div class="altq-item"><span>Depois de <b>${esc(g.nome)}</b>: ${[num(g.alt) ? g.alt + " pés" : "", num(g.qnh) ? "QNH " + g.qnh.toFixed(0) : ""].filter(Boolean).join(" e ")}
     <span class="dica">${num(g.dist) ? "a " + fmt(g.dist, 0, " NM") : ""}</span></span><button class="botao" onclick="altqPost({apagar:${+g.id}})">Apagar</button></div>`).join("");

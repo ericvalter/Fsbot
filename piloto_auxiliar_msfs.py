@@ -57,7 +57,7 @@ import threading
 
 # ---------------- Segundo plano (aberto pelo atalho, sem a janela preta) ----------------
 SEM_JANELA = "--segundo-plano" in sys.argv or sys.stdout is None
-VERSAO = "02/01-b · altímetro em STD ao passar de uma altitude"     # aparece na tela Voo: confere se a versão nova está rodando
+VERSAO = "02/01-c · STD na subida e QNH do destino na descida"     # aparece na tela Voo: confere se a versão nova está rodando
 ARQUIVO_REGISTRO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flightbag.log")
 
 
@@ -188,6 +188,8 @@ AP_CONFIRMA_S = 0.3             # o AP precisa ficar X segundos desligado (ignor
 AP_SILENCIO_PERTO_NM = 15       # sem alarme nem pausa a menos de X NM do destino (desligar o AP para pousar)
 STD_AUTO = True                 # na subida, passa o altímetro para STD ao passar de STD_ALTITUDE_FT
 STD_ALTITUDE_FT = 18000         # pés (altitude indicada)
+QNH_AUTO = True                 # na descida, sai do STD para o QNH do destino ao passar de QNH_ALTITUDE_FT
+QNH_ALTITUDE_FT = 18000         # pés (altitude indicada)
 SUBIR_DESCER_ALTURA_FT = 1000   # não inicia subida nem descida sozinho a menos de X pés do solo
 AP_PAUSAR_ALTURA_FT = 1500      # não pausa a menos de X pés do solo (pouso fora do destino, decolagem)
 VERIFICAR_ROTA = True           # alarme (PC e tablet) se o avião se afastar muito da rota do GPS
@@ -754,32 +756,71 @@ def ponto_do_gatilho(nome):
 
 
 def mudar_std(corpo):
-    """Liga/desliga a passagem para STD e muda a altitude dela. Fica salvo."""
-    global STD_AUTO, STD_ALTITUDE_FT
-    if "std_altitude" in corpo:
-        try:
-            pes = altitude_qnh.numero(corpo["std_altitude"])
-        except (TypeError, ValueError):
-            pes = None
-        if pes is None or not altitude_qnh.STD_MIN <= pes <= altitude_qnh.STD_MAX:
-            return False, f"Digite a altitude do STD em pés, de {altitude_qnh.STD_MIN} a {altitude_qnh.STD_MAX}."
-        STD_ALTITUDE_FT = int(round(pes))
-    if "std_auto" in corpo:
-        STD_AUTO = bool(corpo["std_auto"])
+    """Chaves e altitudes do STD na subida e do QNH do destino na descida. Ficam salvas."""
+    mudou = []
+    for prefixo, nome in (("std", "STD"), ("qnh", "QNH")):
+        if prefixo + "_altitude" in corpo:
+            try:
+                pes = altitude_qnh.numero(corpo[prefixo + "_altitude"])
+            except (TypeError, ValueError):
+                pes = None
+            if pes is None or not altitude_qnh.STD_MIN <= pes <= altitude_qnh.STD_MAX:
+                return False, (f"Digite a altitude do {nome} em pés, "
+                               f"de {altitude_qnh.STD_MIN} a {altitude_qnh.STD_MAX}.")
+            definir(nome + "_ALTITUDE_FT", int(round(pes)))
+            mudou.append(nome)
+        if prefixo + "_auto" in corpo:
+            definir(nome + "_AUTO", bool(corpo[prefixo + "_auto"]))
+            mudou.append(nome)
     try:
         salvar_ajustes()
     except Exception:
         pass
-    msg = (f"Altímetro passa para STD a {STD_ALTITUDE_FT:g} pés." if STD_AUTO
-           else "Passagem automática para STD desligada.")
-    registrar(msg, VERDE if STD_AUTO else AMARELO)
+    textos = {"STD": (f"Na subida, altímetro em STD a {STD_ALTITUDE_FT:g} pés." if STD_AUTO
+                      else "STD automático na subida desligado."),
+              "QNH": (f"Na descida, QNH do destino a {QNH_ALTITUDE_FT:g} pés." if QNH_AUTO
+                      else "QNH do destino na descida desligado.")}
+    msg = " ".join(textos[n] for n in dict.fromkeys(mudou))
+    registrar(msg, VERDE)
     return True, msg
 
 
+QNH_DESTINO = {"icao": None, "qnh": None, "momento": 0.0, "buscando": False}   # QNH do METAR, hPa
+
+
+def destino_do_voo(d):
+    do_plano = (plano["dados"] or {}).get("destino")
+    if PLANO_ESCOLHA["tipo"] == "simbrief" and do_plano:
+        return do_plano.upper()
+    return (d.get("destino_id") or do_plano or "").upper() or None
+
+
+def preparar_qnh_destino(icao):
+    """Busca o METAR do destino em segundo plano, antes de precisar dele: o laço nunca espera a
+    internet. Renova a cada 10 min; se falhar, tenta de novo em 1 min."""
+    q = QNH_DESTINO
+    vale = 600 if q["qnh"] is not None else 60
+    if not icao or q["buscando"] or (q["icao"] == icao and time.time() - q["momento"] < vale):
+        return
+    q["buscando"] = True
+
+    def buscar():
+        qnh = None
+        try:
+            qnh = (clima_de(icao) or {}).get("qnh")
+            if qnh is None:
+                clima_unico.pop(icao, None)         # não guarda a falha por 10 min
+        except Exception:
+            pass
+        q.update(icao=icao, qnh=qnh, momento=time.time(), buscando=False)
+    threading.Thread(target=buscar, daemon=True).start()
+
+
 def pedir_altitude(corpo):
-    """Pedido da tela: {altitude?, qnh?, ponto?}, {apagar: id} ou {std_auto?, std_altitude?}.
+    """Pedido da tela: {altitude?, qnh?, ponto?}, {apagar: id} ou
+    {std_auto?, std_altitude?, qnh_auto?, qnh_altitude?}.
     Devolve (ok, mensagem)."""
-    if "std_auto" in corpo or "std_altitude" in corpo:
+    if any(k in corpo for k in ("std_auto", "std_altitude", "qnh_auto", "qnh_altitude")):
         return mudar_std(corpo)
     if corpo.get("apagar") is not None:
         ok = GATILHOS.apagar(corpo["apagar"])
@@ -2205,6 +2246,8 @@ AJUSTAVEIS = [
     ("ATC", "ATC_ESPERA_S", "Espera antes de responder ao ATC (s)", 1, 0, 30, None),
     ("Altímetro", "STD_ALTITUDE_FT", "Altímetro em STD acima de (pés)", 500,
      altitude_qnh.STD_MIN, altitude_qnh.STD_MAX, None),
+    ("Altímetro", "QNH_ALTITUDE_FT", "Na descida, QNH do destino abaixo de (pés)", 500,
+     altitude_qnh.STD_MIN, altitude_qnh.STD_MAX, None),
     ("Segurança", "AP_CONFIRMA_S", "AP desligado: confirma por (s) antes de pausar", 0.1, 0, 2, None),
     ("Segurança", "AP_SILENCIO_PERTO_NM", "AP desligado: sem alarme nem pausa a menos de (NM) do destino", 1, 0, 100, None),
     ("Segurança", "SUBIR_DESCER_ALTURA_FT", "Subir/descer sozinho: só acima de (pés do solo)", 100, 500, 10000, None),
@@ -2214,6 +2257,7 @@ AJUSTAVEIS = [
 ]
 BOOLEANOS = [
     ("Altímetro", "STD_AUTO", "Na subida, passar o altímetro para STD sozinho"),
+    ("Altímetro", "QNH_AUTO", "Na descida, voltar sozinho ao QNH do destino"),
     ("ATC", "ATC_AUTO", "Responder sozinho ao ATC do simulador"),
     ("Chegada", "CHEGADA_POR_RAMPA", "Parar quando o sinal de rampa (vertical path) chegar"),
     ("Rota (modo HDG)", "SO_EM_MODO_HDG", "Só mexer no HDG com o AP no modo HDG"),
@@ -2930,7 +2974,8 @@ def estado_para_web(endereco):
         "tempo_sim": d.get("tempo_sim"),
         "chao": d.get("chao"),
         "altitude": dict(AJUSTE_VISTO, gatilhos=GATILHOS.para_web(),
-                         std_auto=bool(STD_AUTO), std_altitude=STD_ALTITUDE_FT),
+                         std_auto=bool(STD_AUTO), std_altitude=STD_ALTITUDE_FT,
+                         qnh_auto=bool(QNH_AUTO), qnh_altitude=QNH_ALTITUDE_FT),
         "alt_auto": dict(ALT_AUTO), "vertical": dict(VERTICAL),
         "plano_versao": (dados_plano or {}).get("versao"),
         "eventos": eventos_para_web(),
@@ -3429,7 +3474,7 @@ def main():
     PEDIDOS["vertical_teste"] = False
     VERTICAL["resultado"] = ""
     comandos = e["comandos"] = altitude_qnh.Comandos(sm, ae, avisar_ajuste)
-    passagem_std = altitude_qnh.PassagemSTD()
+    passagem_std, volta_qnh = altitude_qnh.PassagemSTD(), altitude_qnh.VoltaQNH()
     vertical = e["vertical"] = subida_descida.SubidaDescida(
         sm, ae, avisar_vertical, COMANDOS_VERTICAIS, salvar_comando_vertical)
     registrar("Conectado ao simulador.", VERDE)
@@ -3633,6 +3678,34 @@ def main():
             if not mesma_alt:                           # cruzeiro: não repete o comando em cada ponto
                 comandos.pedir(alt, None, f"para {f.get('ident')}", depois_alt=iniciar_manobra)
 
+    def trocar_altimetro(d):
+        """STD na subida e QNH do destino na descida."""
+        if not STD_AUTO and not QNH_AUTO:
+            return
+        alt, vs = comandos.ler_indicada(), d.get("vs")
+        descendo = vs is not None and vs < altitude_qnh.DESCIDA_FPM
+        if passagem_std.passou(alt, STD_ALTITUDE_FT if STD_AUTO else None, descendo):
+            comandos.pedir_std(f"passou de {STD_ALTITUDE_FT:g} pés")
+            volta_qnh.armar()
+        icao = destino_do_voo(d)
+        if QNH_AUTO and descendo and alt is not None and alt < QNH_ALTITUDE_FT + 8000:
+            preparar_qnh_destino(icao)
+        if not volta_qnh.passou(alt, d.get("alt"), vs, QNH_ALTITUDE_FT if QNH_AUTO else None):
+            return
+        motivo = f"descendo por {QNH_ALTITUDE_FT:g} pés"
+        if not comandos.em_std():
+            registrar(f"Altímetro já fora do STD: não mexi no QNH ({motivo}).", CINZA)
+            return
+        metar = QNH_DESTINO["qnh"] if icao and QNH_DESTINO["icao"] == icao else None
+        qnh, fonte = altitude_qnh.escolher_qnh(metar, ler(aq, "SEA_LEVEL_PRESSURE"))
+        print(f"QNH na descida: destino={icao} METAR={metar} escolhido={qnh} ({fonte})", flush=True)
+        if qnh is None:
+            avisar_ajuste(f"ATENÇÃO: sem QNH do destino ({motivo}). O altímetro continua em STD: "
+                          "ajuste à mão.", "ruim")
+        else:
+            comandos.pedir(None, round(qnh, 2), motivo + (f", METAR de {icao}" if fonte == "METAR" else
+                                                          ", pressão do simulador onde o avião está"))
+
     def vigiar_altitude(d, e):
         """Trocas de altitude e QNH: pedidos da tela e gatilhos por ponto."""
         while PEDIDOS["altitude"]:
@@ -3667,11 +3740,11 @@ def main():
         ajustar_altitude_no_ponto(d, e)
         if d.get("chao") is False:
             e["std_vez"] = (e.get("std_vez") or 0) + 1
-            if e["std_vez"] % 3 == 0 and passagem_std.passou(
-                    comandos.ler_indicada() if STD_AUTO else None, STD_ALTITUDE_FT if STD_AUTO else None):
-                comandos.pedir_std(f"passou de {STD_ALTITUDE_FT:g} pés")
+            if e["std_vez"] % 3 == 0:
+                trocar_altimetro(d)
         elif d.get("chao"):
             passagem_std.rearmar()
+            volta_qnh.desarmar()
         comandos.ciclo()
         if PEDIDOS["vertical_teste"]:
             PEDIDOS["vertical_teste"] = False
