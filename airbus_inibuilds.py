@@ -57,6 +57,11 @@ class Leitor:
         self._falhas = {}
         self._posicao = 0
 
+    def pedidos_da_vez(self, todas=False):
+        """Pedidos que o próximo `atualizar` vai ler, para serem feitos juntos com os outros."""
+        n = len(LEITURAS) if todas else POR_CICLO
+        return [self._pedidos[LEITURAS[(self._posicao + i) % len(LEITURAS)][0]] for i in range(n)]
+
     def atualizar(self, todas=False):
         for _ in range(len(LEITURAS) if todas else POR_CICLO):
             chave = LEITURAS[self._posicao][0]

@@ -11,7 +11,7 @@ Faz duas coisas ao mesmo tempo:
 
 2. Aceleração com estabilidade
    - Avião estável por alguns segundos -> sobe a simulação até 16x.
-   - Avião instável -> desce direto para 1x.
+   - Avião instável (mudando rápido, ou balançando de um lado para o outro) -> desce direto para 1x.
    - Antes de uma curva grande no HDG, desce para 2x primeiro e só depois gira.
 
 3. Chegada: a 30 NM do destino final, desce para 1x, abre o menu do
@@ -57,7 +57,7 @@ import threading
 
 # ---------------- Segundo plano (aberto pelo atalho, sem a janela preta) ----------------
 SEM_JANELA = "--segundo-plano" in sys.argv or sys.stdout is None
-VERSAO = "02/01-e · instável: direto para 1x"     # aparece na tela Voo: confere se a versão nova está rodando
+VERSAO = "02/01-f · detecta balanço lento e tolera falha curta de leitura"     # aparece na tela Voo: confere se a versão nova está rodando
 ARQUIVO_REGISTRO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flightbag.log")
 
 
@@ -267,6 +267,16 @@ VAR_VS_RUIM = 600    # fpm/s PICO: VS mudando mais rápido -> desce para 1x (≈
 PITCH_LIMITE = 25    # graus: só como segurança (atitude anormal)
 VS_LIMITE = 3000     # pés/min: só como segurança
 
+# Balanço: vai e volta amplo, mesmo devagar (a velocidade de mudança sozinha não vê:
+# bank de -20° a +20° a cada 60 s muda só 2°/s). Valores de um extremo ao outro.
+BALANCO_BANK = 10    # graus
+BALANCO_PITCH = 5    # graus
+BALANCO_VS = 2000    # pés/min
+BALANCO_INTERVALO_S = 60    # s de voo: tempo máximo entre uma virada e a outra; também é
+                            # o tempo calmo exigido depois da última para voltar a acelerar
+
+LEITURA_TOLERANCIA_S = 2.0  # s: leitura vazia por menos que isso mantém a taxa, se o avião estava estável
+
 # Curva: valores do painel
 RUMO_OK = 3.0        # graus: proa x HDG, ou trilha x CRS
 GIRO_OK = 0.5        # graus por segundo de voo
@@ -290,13 +300,79 @@ def ler(aq, nome):
         return None
 
 
-def ler_indexada(aq, nome, indice):
+def adiantar(pedidos, essenciais=0):
+    """Pede várias variáveis de uma vez e espera todas juntas. Uma a uma, cada leitura espera
+    um quadro do simulador: com umas 25 por ciclo o avião só era visto a cada 1,5 s (12 s de
+    voo em 8x). O valor fica guardado no próprio pedido por 50 ms, então `ler` não espera de
+    novo. Os primeiros `essenciais` da lista merecem uma espera maior."""
+    espera = []
+    for n, pedido in enumerate(pedidos):
+        try:
+            if pedido is not None and pedido._deff_test():
+                pedido.sm.request_data(pedido)
+                espera.append((n < essenciais, pedido))
+        except Exception:
+            pass                                    # essa fica para a leitura normal
+    faltam, inicio = espera, time.time()
+    novidade = inicio
+    while faltam:
+        time.sleep(0.005)
+        agora = time.time()
+        restam = [x for x in faltam if x[1].outData is None]
+        if len(restam) < len(faltam):
+            novidade = agora
+        faltam = restam
+        paciencia = 0.15 if any(essencial for essencial, _ in faltam) else 0.05
+        if agora - novidade > paciencia or agora - inicio > 0.6:
+            break
+    for _, pedido in espera:                        # quem não respondeu fica None, sem nova espera
+        pedido.LastData = int(time.time() * 1000)
+
+
+def pedido_de(aq, nome):
     try:
-        req = aq.find(f"{nome}:index")
-        req.setIndex(indice)
-        return req.value
+        return aq.find(nome)
     except Exception:
         return None
+
+
+def pedido_indexado(aq, nome, indice):
+    """Um pedido para cada índice. Trocar o índice do mesmo pedido (motor 1, motor 2...)
+    redefinia a variável no simulador a cada leitura. None se a biblioteca não a conhece."""
+    guardados = aq.__dict__.setdefault("_por_indice", {})
+    if (nome, indice) not in guardados:
+        try:
+            modelo = aq.find(f"{nome}:index")
+            variavel, unidade = modelo.definitions[0]
+            guardados[nome, indice] = type(modelo)(
+                (variavel.replace(b":index", b":%d" % indice), unidade), modelo.sm, _time=50)
+        except Exception:
+            return None
+    return guardados[nome, indice]
+
+
+SEM_RESPOSTA = {}               # (nome, índice) -> [falhas seguidas, quando tentar de novo]
+
+
+def desistiu_de(nome, indice):
+    """Variável que este avião não tem (ex.: torque no A321) não atrasa todos os ciclos."""
+    falhas, volta = SEM_RESPOSTA.get((nome, indice), (0, 0))
+    return falhas >= 3 and time.time() < volta
+
+
+def ler_indexada(aq, nome, indice):
+    if desistiu_de(nome, indice):
+        return None
+    try:
+        valor = pedido_indexado(aq, nome, indice).value
+    except Exception:
+        valor = None
+    if valor is None:
+        falhas = SEM_RESPOSTA.get((nome, indice), (0, 0))[0] + 1
+        SEM_RESPOSTA[nome, indice] = (falhas, time.time() + 60)
+    else:
+        SEM_RESPOSTA.pop((nome, indice), None)
+    return valor
 
 
 def em_graus(v):
@@ -1287,14 +1363,35 @@ def algum_ap(b):
     return any(v > 0.5 for v in sinais)
 
 
+LEITURAS_RAPIDAS = ("PLANE_BANK_DEGREES", "PLANE_PITCH_DEGREES", "VERTICAL_SPEED", "ROTATION_VELOCITY_BODY_Z",
+                    "ROTATION_VELOCITY_BODY_X", "ACCELERATION_WORLD_Y", "PLANE_ALTITUDE", "ABSOLUTE_TIME",
+                    "SIMULATION_RATE", "GPS_WP_DISTANCE", "PLANE_LATITUDE", "PLANE_LONGITUDE")
+
+
+def adiantar_ciclo(aq, todas):
+    """Pede de uma vez tudo o que este ciclo vai ler para decidir a taxa e o HDG."""
+    nomes = list(LEITURAS_RAPIDAS)
+    n = len(LEITURAS_LENTAS) if todas else LENTAS_POR_CICLO
+    nomes += [LEITURAS_LENTAS[(lento["posicao"] + i) % len(LEITURAS_LENTAS)][1] for i in range(n)]
+    pedidos = [pedido_de(aq, nome) for nome in dict.fromkeys(nomes)]
+    if INI["leitor"] is not None:
+        pedidos += INI["leitor"].pedidos_da_vez(todas)
+    if (todas or not lento["brutos"].get("gps_drives")) and not desistiu_de("NAV_OBS", 1):
+        pedidos.append(pedido_indexado(aq, "NAV_OBS", 1))
+    adiantar(pedidos, essenciais=len(LEITURAS_RAPIDAS))
+
+
 def ler_tudo(aq, forcar_lento=False):
     """
     Leitura rápida (todo ciclo): atitude, velocidades de rotação, VS, taxa.
     Leituras lentas (HDG, CRS, GPS, destino): algumas por ciclo, em rodízio.
     """
-    atualizar_lentas(aq, todas=forcar_lento or not lento["brutos"])
     if USAR_WEB:
         atualizar_efb(aq)
+    ler_declinacao(aq)
+    todas = forcar_lento or not lento["brutos"]
+    adiantar_ciclo(aq, todas)       # por último: o que segue usa estas leituras, de até 50 ms atrás
+    atualizar_lentas(aq, todas=todas)
 
     bank_bruto = ler(aq, "PLANE_BANK_DEGREES")
     pitch_bruto = ler(aq, "PLANE_PITCH_DEGREES")
@@ -1309,7 +1406,8 @@ def ler_tudo(aq, forcar_lento=False):
             valor = ler(aq, nome)
             if valor is not None:
                 lento["brutos"][chave] = valor
-    ler_declinacao(aq)
+    if lento["brutos"].get("chao_bruto") is None:   # perdida no rodízio: não espera a próxima volta
+        lento["brutos"]["chao_bruto"] = ler(aq, "SIM_ON_GROUND")
     d = montar_lentas()
     d.update({
         "bank": angulo_de_radianos(bank_bruto),
@@ -1373,6 +1471,7 @@ def completar_vs(d):
     d["vs"] = {"calculada": d["vs_calc"], "fps": d["vs_fps"],
                "fpm": d["vs_fpm"]}.get(FONTE_VS, d["vs_calc"])
     medir_oscilacao(d)
+    medir_balanco(d)
     medir_curva(d)
     medir_vertical(d)
     return d
@@ -1450,14 +1549,80 @@ def pico(valores):
     """
     Maior valor da janela. Com PICO_CONFIRMADO, usa o 2º maior: uma única
     leitura fora da curva não derruba a taxa; oscilação de verdade aparece
-    em várias leituras seguidas.
+    em várias leituras seguidas. Com poucas leituras na janela (ciclo lento) não dá
+    para esperar a confirmação: vale o maior.
     """
     if not valores:
         return 0.0
     ordenados = sorted(valores, reverse=True)
-    if PICO_CONFIRMADO and len(ordenados) >= 2:
+    if PICO_CONFIRMADO and len(ordenados) >= 6:      # bank/pitch: 2 valores por leitura
         return ordenados[1]
     return ordenados[0]
+
+
+class Balanco:
+    """Percebe o vai e volta de uma medida: duas viradas seguidas (subiu, desceu, subiu) de
+    pelo menos `amplitude`, com no máximo BALANCO_INTERVALO_S de voo entre elas. Curva,
+    subida e nivelamento normais viram uma vez só, ou ficam firmes tempo demais entre as viradas."""
+
+    def __init__(self):
+        self.limpar()
+
+    def limpar(self):
+        self.sentido = 0            # 1 = subindo, -1 = descendo, 0 = ainda não se sabe
+        self.alto = self.baixo = None   # extremos (valor, instante) do trecho atual
+        self.viradas = []           # [(valor, instante)] das duas últimas viradas
+        self.ultimo = None
+
+    def medir(self, valor, t, amplitude):
+        """Devolve (menor, maior) enquanto balança; None se está calmo."""
+        if self.ultimo is not None and not 0 <= t - self.ultimo <= BALANCO_INTERVALO_S:
+            self.limpar()           # voo recarregado, ou buraco grande nas leituras
+        self.ultimo = t
+        if valor is not None:
+            if self.alto is None or valor >= self.alto[0]:
+                self.alto = (valor, t)
+            if self.baixo is None or valor <= self.baixo[0]:
+                self.baixo = (valor, t)
+            if self.sentido >= 0 and self.alto[0] - valor >= amplitude:
+                self._virar(self.alto if self.sentido else None, -1, valor, t)
+            elif self.sentido <= 0 and valor - self.baixo[0] >= amplitude:
+                self._virar(self.baixo if self.sentido else None, 1, valor, t)
+        if len(self.viradas) < 2:
+            return None
+        (v1, t1), (v2, t2) = self.viradas
+        if t2 - t1 > BALANCO_INTERVALO_S or t - t2 > BALANCO_INTERVALO_S:
+            return None
+        return min(v1, v2), max(v1, v2)
+
+    def _virar(self, extremo, sentido, valor, t):
+        if extremo is not None:
+            self.viradas = (self.viradas + [extremo])[-2:]
+        self.sentido = sentido
+        self.alto = self.baixo = (valor, t)
+
+
+balancos = {"bank": Balanco(), "pitch": Balanco(), "vs": Balanco()}
+
+
+def limpar_balancos():
+    for b in balancos.values():
+        b.limpar()
+
+
+def medir_balanco(d):
+    d["balanco"] = None
+    if d["tempo_sim"] is None:
+        return
+    if d["chao"]:
+        limpar_balancos()
+        return
+    for chave, amplitude, unidade in (("bank", BALANCO_BANK, "°"), ("pitch", BALANCO_PITCH, "°"),
+                                      ("vs", BALANCO_VS, " fpm")):
+        faixa = balancos[chave].medir(d[chave], d["tempo_sim"], amplitude)
+        if faixa and not d["balanco"]:
+            nome = "VS" if chave == "vs" else chave
+            d["balanco"] = f"balançando: {nome} entre {faixa[0]:.0f} e {faixa[1]:.0f}{unidade}"
 
 
 def medir_oscilacao(d):
@@ -1535,6 +1700,8 @@ def o_que_falta(d):
         falta.append("chão sem leitura")
     elif d["chao"]:
         falta.append("no chão")
+    if d["vs"] is None:
+        falta.append("VS sem leitura")
     checar("bank", d["bank"], BANK_LIMITE, "{:.0f}")
     checar("rotação média do bank (°/s)", d["var_bank"], VAR_BANK_OK, "{:.2f}")
     checar("rotação média do pitch (°/s)", d["var_pitch"], VAR_PITCH_OK, "{:.2f}")
@@ -1547,28 +1714,63 @@ def esta_estavel(d):
     return not o_que_falta(d)
 
 
+def sem_leitura(d):
+    return None in (d["bank"], d["pitch"], d["chao"])
+
+
 def motivo_instavel(d):
-    """Devolve o motivo da instabilidade, ou None se não está instável."""
-    if None in (d["bank"], d["pitch"], d["chao"]):
-        return "sem dados"
-    if d["vs"] is None:
-        return None  # VS ainda calculando: não mexe na taxa (fica "intermediária")
-    if EXIGIR_AP and not (d.get("ap_algum") or d["ap"]):
+    """Devolve o motivo da instabilidade, ou None se não está instável.
+    "sem dados" só sai se o que foi lido não mostra nenhum outro problema."""
+    def passou(chave, limite):
+        return d.get(chave) is not None and abs(d[chave]) > limite
+
+    if EXIGIR_AP and not (d.get("ap_algum") or d["ap"]) and not sem_leitura(d):
         return "AP desligado"
     if d["chao"]:
         return "no chão"
-    if abs(d["bank"]) > BANK_LIMITE:
+    if passou("bank", BANK_LIMITE):
         return f"bank {d['bank']:.0f}° (atitude anormal)"
-    if d["pico_bank"] is not None and d["pico_bank"] > VAR_BANK_RUIM:
+    if passou("pico_bank", VAR_BANK_RUIM):
         return f"bank mudando {d['pico_bank']:.1f}°/s"
-    if d["pico_pitch"] is not None and d["pico_pitch"] > VAR_PITCH_RUIM:
+    if passou("pico_pitch", VAR_PITCH_RUIM):
         return f"pitch mudando {d['pico_pitch']:.1f}°/s"
-    if abs(d["pitch"]) > PITCH_LIMITE:
+    if passou("pitch", PITCH_LIMITE):
         return f"pitch {d['pitch']:.0f}° (atitude anormal)"
-    if d["vs_media"] is not None and abs(d["vs_media"]) > VS_LIMITE:
+    if passou("vs_media", VS_LIMITE):
         return f"VS {d['vs_media']:.0f} fpm (acima do limite de segurança)"
-    if d["pico_vs"] is not None and d["pico_vs"] > VAR_VS_RUIM:
+    if passou("pico_vs", VAR_VS_RUIM):
         return f"VS mudando {d['pico_vs']:.0f} fpm/s"
+    if d.get("balanco"):
+        return d["balanco"]
+    return "sem dados" if sem_leitura(d) else None
+
+
+def motivo_da_taxa(d):
+    """O motivo que derruba a taxa: como motivo_instavel, sem a falha curta de leitura."""
+    motivo = motivo_instavel(d)
+    return None if motivo == "sem dados" and d.get("falha_tolerada") else motivo
+
+
+def tolerar_falha(d, e, agora):
+    """Uma travadinha do simulador esvazia algumas leituras por um instante. Marca em
+    d["falha_tolerada"] se dá para manter a taxa: só por LEITURA_TOLERANCIA_S e só se o avião
+    estava estável na última leitura completa. Devolve um aviso para registrar, ou None."""
+    d["falha_tolerada"] = False
+    if not sem_leitura(d):
+        desde, avisou = e["sem_dados_desde"], e["sem_dados_avisado"]
+        e["sem_dados_desde"], e["sem_dados_avisado"] = None, False
+        e["estavel_antes"] = esta_estavel(d)
+        return f"Leitura do simulador de volta após {agora - desde:.0f} s." if avisou else None
+    if e["sem_dados_desde"] is None:
+        e["sem_dados_desde"] = agora
+        print(f"{datetime.now():%H:%M:%S} leitura vazia: bank={d['bank']} pitch={d['pitch']} chao={d['chao']} "
+              f"taxa={d['taxa']} ciclo={e.get('ciclo') or 0:.2f}s estavel_antes={e['estavel_antes']}", flush=True)
+    falta = agora - e["sem_dados_desde"]
+    d["falha_tolerada"] = bool(e["estavel_antes"]) and falta < LEITURA_TOLERANCIA_S
+    if falta >= LEITURA_TOLERANCIA_S and not e["sem_dados_avisado"]:
+        e["sem_dados_avisado"] = True
+        return (f"O simulador não responde às leituras há {falta:.0f} s. Se não voltar, "
+                "desconecte e conecte de novo na tela Voo.")
     return None
 
 
@@ -1774,6 +1976,8 @@ def reconhecer_aviao(aq, sm, e):
     if ini.e_inibuilds(nome):
         INI["leitor"] = ini.Leitor(sm)
     lento["brutos"].clear()                 # leituras do avião anterior não valem
+    limpar_balancos()
+    SEM_RESPOSTA.clear()
     e["ap_armado"], e["ap_visto_desde"] = False, None
     if e.get("comandos") is not None:
         e["comandos"].trocar_aviao(nome)
@@ -1970,7 +2174,7 @@ def desenhar(e, d, leituras):
     L.append(f"   {CINZA}Rotação     : rolagem {fmt(d.get('rot_bank'), '°/s', 2).strip()}  "
              f"arfagem {fmt(d.get('rot_pitch'), '°/s', 2).strip()}   "
              f"(bruto {rr!r} / {rp!r})   acel. vertical {d.get('acel_bruto')!r} ft/s²{RESET}")
-    motivo = motivo_instavel(d)
+    motivo = motivo_da_taxa(d)
     if TAXA_MANUAL["sim"]:
         L.append(f"   Situação    : {AMARELO}{NEGRITO}TAXA MANUAL{RESET} "
                  f"(o script não muda a taxa — aperte M ou o botão TAXA para o automático)")
@@ -2221,10 +2425,13 @@ TAXAS = (1, 2, 4, 8, 16, 32)
 AJUSTAVEIS = [
     ("Bank (rolagem)", "VAR_BANK_OK", "Média máx. para subir a taxa (°/s)", 0.1, 0, 20, "var_bank"),
     ("Bank (rolagem)", "VAR_BANK_RUIM", "Pico para descer a 1x (°/s)", 0.1, 0, 30, "pico_bank"),
+    ("Bank (rolagem)", "BALANCO_BANK", "Balanço para descer a 1x (° de um lado ao outro)", 1, 3, 90, None),
     ("Pitch (arfagem)", "VAR_PITCH_OK", "Média máx. para subir a taxa (°/s)", 0.1, 0, 20, "var_pitch"),
     ("Pitch (arfagem)", "VAR_PITCH_RUIM", "Pico para descer a 1x (°/s)", 0.1, 0, 30, "pico_pitch"),
+    ("Pitch (arfagem)", "BALANCO_PITCH", "Balanço para descer a 1x (° de um extremo ao outro)", 0.5, 1, 45, None),
     ("VS (velocidade vertical)", "VAR_VS_OK", "Média máx. para subir a taxa (fpm/s)", 10, 0, 2000, "var_vs"),
     ("VS (velocidade vertical)", "VAR_VS_RUIM", "Pico para descer a 1x (fpm/s)", 10, 0, 5000, "pico_vs"),
+    ("VS (velocidade vertical)", "BALANCO_VS", "Balanço para descer a 1x (fpm de um extremo ao outro)", 100, 300, 10000, None),
     ("Medição", "JANELA_ESTAB", "Janela de medição (s)", 0.1, 0.3, 10, None),
     ("Aceleração", "TAXA_ALTA", "Taxa máxima deste avião (x)", TAXAS, 1, 32, "taxa"),
     ("Aceleração", "TEMPO_ESTAVEL_POR_TAXA[1]", "Estável em 1x antes de subir (s)", 0.5, 0, 60, None),
@@ -2438,6 +2645,8 @@ NOMES_POSICAO = ("TOGA", "MCT/FLEX", "MCL", "IDLE")
 
 
 def atualizar_efb(aq):
+    adiantar([pedido_de(aq, LEITURAS_EFB[(efb["posicao"] + i) % len(LEITURAS_EFB)][1])
+              for i in range(EFB_POR_CICLO)])
     for _ in range(EFB_POR_CICLO):
         chave, nome = LEITURAS_EFB[efb["posicao"]]
         efb["brutos"][chave] = ler(aq, nome)
@@ -2455,6 +2664,9 @@ def atualizar_efb(aq):
         n = efb["brutos"].get("motores")
         n = int(n) if isinstance(n, (int, float)) and 0 < n <= 4 else 1
         i = efb["motor_vez"] if efb["motor_vez"] <= n else 1
+        adiantar([pedido_indexado(aq, nome, i) for nome in
+                  ("GENERAL_ENG_THROTTLE_LEVER_POSITION", "TURB_ENG_N1", "ENG_TORQUE_PERCENT")
+                  if not desistiu_de(nome, i)])
         efb["motor"][i] = {
             "manete": ler_indexada(aq, "GENERAL_ENG_THROTTLE_LEVER_POSITION", i),
             "n1": ler_indexada(aq, "TURB_ENG_N1", i),
@@ -2870,7 +3082,7 @@ def estado_para_web(endereco):
     d = ULTIMO.get("d") or {}
     e = ULTIMO.get("e") or {}
     pausado = bool(e.get("pausado"))
-    motivo = motivo_instavel(d) if d else None
+    motivo = motivo_da_taxa(d) if d else None
     if not d:
         situacao, tipo, falta = "aguardando o simulador", "meio", []
     elif TAXA_MANUAL["sim"]:
@@ -3437,6 +3649,9 @@ def main():
         "momento_taxa": 0.0,
         "preparando_curva": False,
         "estabilizando": None,   # motivo da queda para 1x, até a leitura confirmar que chegou
+        "sem_dados_desde": None,     # início da falha de leitura em andamento
+        "sem_dados_avisado": False,
+        "estavel_antes": False,      # o avião estava estável na última leitura completa?
         "perto_wp": False,
         "base_pendente": False,
         "suspeitas": 0,
@@ -3592,6 +3807,7 @@ def main():
         demora = time.time() - e.get("ap_ligado_em", agora)
         ALARME_AP.update(ativo=bool(VERIFICAR_AP), desde=agora, pausou=pausou)
         registrar("ATENÇÃO: PILOTO AUTOMÁTICO DESLIGOU!", VERMELHO)
+        print(f"{datetime.now():%H:%M:%S} AP desligou: {detalhe_instabilidade(d)} | {d.get('balanco')}", flush=True)
         if VERIFICAR_AP:
             bipar()
         if pausou:
@@ -3945,6 +4161,10 @@ def main():
             d = escolher_distancia(completar_vs(ler_tudo(aq)))
             e["ciclo"] = time.time() - inicio_leitura
             leituras += 1
+            aviso_leitura = tolerar_falha(d, e, time.time())
+            if aviso_leitura:
+                registrar(aviso_leitura, VERDE if e["sem_dados_desde"] is None else VERMELHO)
+                print(f"{datetime.now():%H:%M:%S} {aviso_leitura}", flush=True)
             ULTIMO["d"] = d
             if time.time() - e.get("pln_visto", 0) > 20:     # plano salvo pelo EFB (destino/distância)
                 e["pln_visto"] = time.time()
@@ -4134,6 +4354,7 @@ def main():
                                   f"COMANDO INC/DEC x{cliques}: sem leitura",
                                   VERDE if ok else AMARELO)
                         d = escolher_distancia(completar_vs(ler_tudo(aq, forcar_lento=True)))  # dados frescos
+                        tolerar_falha(d, e, time.time())
                         agora = time.time()
 
                 elif e["modo"] == "manual":
@@ -4149,7 +4370,9 @@ def main():
 
             # ================= 2) Aceleração =================
             taxa = d["taxa"]
-            motivo = motivo_instavel(d)
+            motivo = motivo_da_taxa(d)
+            if motivo == "sem dados" and taxa is None and not (e["pausado"] or TAXA_MANUAL["sim"]):
+                e["estabilizando"] = motivo     # sem ler a taxa não dá para descer agora: desce quando voltar
 
             # limite da taxa: menor antes do waypoint e até a curva dele terminar
             if perto and not e["perto_wp"]:
@@ -4205,6 +4428,8 @@ def main():
                         registrar(f"COMANDO SIM_RATE_DECR x{n}: {taxa:g}x -> {t:g}x "
                                   f"(instável: {motivo})", VERMELHO)
                         registrar(f"   valores: {detalhe_instabilidade(d)}", CINZA)
+                        print(f"{datetime.now():%H:%M:%S} instável: {taxa:g}x -> {t:g}x ({motivo}) "
+                              f"{detalhe_instabilidade(d)}", flush=True)
                     elif (taxa < TAXA_SEGURA and not d["chao"]   # câmera lenta: volta ao normal
                           and (d.get("ap_algum") or d["ap"] or not EXIGIR_AP)):
                         mudar_taxa(True, f"subindo até {TAXA_SEGURA}x")

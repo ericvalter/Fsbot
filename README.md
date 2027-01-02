@@ -6,6 +6,9 @@ Script em Python que se conecta ao MSFS (2020/2024) pelo SimConnect e:
   (1x → 2x → 4x → 8x → 16x) enquanto o avião está estável e cai direto para 1x
   quando ele começa a oscilar. Estabilidade é medida pela *velocidade* de mudança
   do bank, do pitch e da VS — uma subida firme não desacelera; curvas ficam em 2x.
+  Também cai para 1x se o avião **balança** de um lado para o outro, mesmo devagar, e só
+  volta a acelerar depois de 60 s de voo calmos. Uma falha curta de leitura do simulador
+  (até 2 s, com o avião estável) não mexe na taxa.
 - **Mantém o HDG no curso da rota** (para voar com o AP em modo HDG): HDG = CRS +
   interceptação − deriva do vento, girando o knob de HDG (`HEADING_BUG_INC/DEC`).
 - **Reduz a taxa antes de a curva de cada waypoint começar** e só libera quando ela termina.
