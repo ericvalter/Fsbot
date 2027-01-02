@@ -50,8 +50,11 @@ Script em Python que se conecta ao MSFS (2020/2024) pelo SimConnect e:
     da posição atual (também no topo da tela)
   - **Autobrake e ground spoilers**: botões para subir/descer o autobrake e
     armar/desarmar os spoilers (comandos padrão do simulador; alguns aviões ignoram)
-  - **Cartas** (Brasil): ADC, PDC, SID, STAR, IAC, VAC… oficiais do DECEA pela API
-    AISWEB. Precisa de chave gratuita (API KEY + API PASS), pedida ao DECEA em
+  - **Cartas**: ADC, PDC, SID, STAR, IAC, VAC… oficiais e gratuitas do Brasil, EUA,
+    Espanha, Portugal, França, Reino Unido, Holanda, Bélgica, República Tcheca, Hungria,
+    Noruega, Eslovênia e Estônia; nos outros países, links para procurar. As dos EUA
+    baixam um índice grande na primeira vez em cada ciclo (28 dias). São do mundo real e
+    podem diferir do simulador. Só o Brasil (DECEA, API AISWEB) precisa de chave gratuita (API KEY + API PASS), pedida ao DECEA em
     aisweb.decea.mil.br → Publicações → API; digite-a no tablet ou em
     `AISWEB_CHAVE`/`AISWEB_SENHA`. Os PDFs ficam guardados em `dados_aeroportos/cartas/`
   - **Espaços aéreos** (Brasil) no mapa: TMA, CTR, ATZ, FIZ e áreas restritas,
@@ -186,7 +189,8 @@ Os ajustes salvos na janela ficam em `ajustes_piloto.json`, na mesma pasta.
 Scripts usados durante o desenvolvimento:
 
 Os módulos `efb_dados.py` (base de aeroportos, diário, METAR/TAF) e
-`dados_decea.py` (cartas e espaços aéreos do DECEA) precisam ficar na mesma pasta
+`dados_decea.py` (cartas e espaços aéreos do DECEA) e `cartas_mundo.py` (cartas dos
+outros países) precisam ficar na mesma pasta
 do script.
 
 | Arquivo | Para que serve |

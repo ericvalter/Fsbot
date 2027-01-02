@@ -494,15 +494,15 @@
         </div>
       </section>
 
-      <!-- ===== CARTAS (AISWEB / DECEA) ===== -->
+      <!-- ===== CARTAS (DECEA, FAA, eAIPs) ===== -->
       <section class="tela" id="t-cartas">
         <div class="cab"><h1>Cartas</h1>
-          <div class="sb" style="flex:0 1 260px"><input type="text" id="caCodigo" placeholder="ICAO (Brasil)" autocomplete="off"
+          <div class="sb" style="flex:0 1 260px"><input type="text" id="caCodigo" placeholder="ICAO (ex.: KJFK)" autocomplete="off"
             onkeydown="if(event.key==='Enter')buscarCartas()"><button class="botao ac" onclick="buscarCartas()">Buscar</button></div></div>
         <div class="corpo">
           <div class="atalhos" id="caAtalhos" style="margin-bottom:10px"></div>
           <div class="erro" id="caErro"></div>
-          <div id="caConteudo"><div class="dica">Cartas oficiais do DECEA (AISWEB) para aeródromos brasileiros.</div></div>
+          <div id="caConteudo"></div>
         </div>
       </section>
 
@@ -688,7 +688,7 @@ function abrir(nome) {
   if (nome === "voo") carregarVoo();
   if (nome === "ajustes") carregarAjustes();
   if (nome === "painel") carregarPainel();
-  if (nome === "cartas" && !caAtual) { const dst = planoAtual ? planoAtual.destino || "" : ""; buscarCartas(/^S/i.test(dst) ? dst : ""); }
+  if (nome === "cartas" && !caAtual) buscarCartas(planoAtual ? planoAtual.destino || "" : "");
   if (estado) desenhar(estado);
 }
 function modoDivisao(m) { $("dividido").className = "dividido " + m; guardar("divisao", m); setTimeout(() => mapa && mapa.invalidateSize(), 60); }
@@ -1581,40 +1581,61 @@ async function marcarPot(nome) {
   } catch (e) { aviso("Sem resposta do PC"); }
 }
 
-/* ================= cartas (AISWEB) ================= */
-let caAtual = null, caFiltro = "";
-async function buscarCartas(codigo) {
+/* ================= cartas ================= */
+let caAtual = null, caFiltro = "", caTexto = "", caEspera = 0;
+async function buscarCartas(codigo, repetindo) {
   const icao = (codigo ?? $("caCodigo").value ?? "").trim().toUpperCase();
-  $("caCodigo").value = icao;
-  $("caErro").textContent = "";
-  if (!icao) {
-    $("caAtalhos").innerHTML = `<button class="botao" onclick="mostrarChaveAisweb()">Chave AISWEB</button>`;
-    $("caConteudo").innerHTML = `<div class="dica">Digite o código ICAO de um aeródromo brasileiro (ex.: SBGR) e toque em Buscar.</div>`; return; }
-  $("caConteudo").innerHTML = `<div class="dica">Consultando a AISWEB…</div>`;
+  clearTimeout(caEspera);
+  if (!repetindo) {
+    $("caCodigo").value = icao; $("caErro").textContent = "";
+    $("caConteudo").innerHTML = `<div class="dica">${icao ? "Procurando as cartas de " + esc(icao) + "…" : "Carregando…"}</div>`;
+  }
   try {
     const j = await (await fetch("/api/cartas?icao=" + encodeURIComponent(icao), { cache: "no-store" })).json();
-    caAtual = j; caFiltro = "";
+    if ($("caCodigo").value.trim().toUpperCase() !== icao) return;       // já pediu outro aeródromo
+    caAtual = j; caFiltro = ""; caTexto = "";
     desenharCartas();
-  } catch (e) { $("caErro").textContent = "Sem resposta do PC."; }
+    if (j.aguarde) caEspera = setTimeout(() => { if (telaAtual === "cartas") buscarCartas(icao, true); else caAtual = null; }, 3000);
+  } catch (e) { $("caErro").textContent = "Sem resposta do PC."; $("caConteudo").innerHTML = ""; }
 }
 function desenharCartas() {
   const j = caAtual; if (!j) return;
   const at = [["Origem", j.origem], ["Destino", j.destino], ["Alternado", j.alternado]].filter(x => x[1]);
   $("caAtalhos").innerHTML = at.map(([t, c]) => `<button class="botao" onclick="buscarCartas('${esc(c)}')">${esc(t)} ${esc(c)}</button>`).join("")
-    + `<button class="botao" onclick="mostrarChaveAisweb()">Chave AISWEB</button>`;
+    + `<button class="botao" onclick="mostrarChaveAisweb()">Chave AISWEB (Brasil)</button>`;
+  $("caErro").textContent = "";
+  if (!j.icao) {
+    $("caConteudo").innerHTML = `<div class="dica">Digite o código ICAO do aeródromo (ex.: SBGR, KJFK, LEMD) e toque em Buscar.<br>
+      Cartas oficiais de: ${esc((j.paises || []).join(", "))}. Nos outros países aparecem links para procurar.</div>`; return; }
+  if (j.aguarde) { $("caConteudo").innerHTML = `<div class="dica">${esc(j.aguarde)}</div>`; return; }
   if (j.erro === "sem_chave") { mostrarChaveAisweb(); return; }
-  $("caErro").textContent = j.erro || "";
-  if (!j.cartas.length) { $("caConteudo").innerHTML = ""; return; }
-  const tipos = [...new Set(j.cartas.map(c => c.tipo))];
+  if (j.erro !== "sem_fonte") $("caErro").textContent = j.erro || "";
+  if (!j.cartas.length) { desenharCartasLinks(j); return; }
+  const tipos = [...new Map(j.cartas.map(c => [c.tipo, c.tipo_nome])).keys()];
   const abas = `<div class="abas-lista"><button class="${caFiltro ? "" : "ativa"}" onclick="caFiltro='';desenharCartas()">Todas (${j.cartas.length})</button>` +
     tipos.map(t => `<button class="${caFiltro === t ? "ativa" : ""}" onclick="caFiltro='${esc(t)}';desenharCartas()">${esc(t)}</button>`).join("") + `</div>`;
+  const edicao = j.edicao ? ` · ${/^\d{4}$/.test(j.edicao) ? "ciclo" : "edição"} ${esc(j.edicao)}` : "";
+  $("caConteudo").innerHTML = `<div class="rot" style="margin-bottom:6px">${esc(j.icao)}${j.pais ? " · " + esc(j.pais) : ""} · fonte: ${esc(j.fonte || "DECEA / AISWEB")}${edicao}</div>` + abas +
+    `<div class="sb" style="margin-bottom:8px"><input type="text" id="caTexto" placeholder="Filtrar pelo nome (ex.: ILS, 13L)" autocomplete="off"
+      value="${esc(caTexto)}" oninput="caTexto=this.value;listarCartas()"></div><div id="caLista"></div>`;
+  listarCartas();
+}
+function listarCartas() {
+  const termos = caTexto.trim().toUpperCase().split(/\s+/).filter(Boolean);
   let grupo = "", html = "";
-  j.cartas.filter(c => !caFiltro || c.tipo === caFiltro).forEach(c => {
+  caAtual.cartas.filter(c => (!caFiltro || c.tipo === caFiltro) && termos.every(t => c.nome.toUpperCase().includes(t))).forEach(c => {
     if (c.tipo_nome !== grupo) { grupo = c.tipo_nome; html += `<div class="rot" style="margin:12px 0 6px">${esc(grupo)}</div>`; }
     html += `<div class="item" onclick="abrirCarta('${esc(c.id)}')"><span class="nome">${esc(c.nome)}</span>` +
             `<span class="acao">${esc(c.data || "")} ›</span></div>`;
   });
-  $("caConteudo").innerHTML = `<div class="rot" style="margin-bottom:6px">${esc(j.icao)} · fonte: DECEA / AISWEB</div>` + abas + html;
+  $("caLista").innerHTML = html || `<div class="dica">Nenhuma carta com esse nome.</div>`;
+}
+function desenharCartasLinks(j) {
+  if (!(j.links || []).length) { $("caConteudo").innerHTML = ""; return; }
+  $("caConteudo").innerHTML = `<div class="cartao"><div class="rot">${esc(j.icao)}${j.pais ? " · " + esc(j.pais) : ""}</div>
+    <div class="dica" style="margin:8px 0">${j.erro === "sem_fonte" ? "O FlightBag ainda não lê as cartas deste país. " : ""}Procure nestes sites, que abrem no navegador do tablet.
+    O ChartFox é gratuito e pede uma conta. Os pontos e altitudes da aproximação também aparecem em Rota → + Aproximação.</div>
+    ${j.links.map((l, i) => `<button class="botao ac" style="margin:0 8px 8px 0" onclick="window.open(caAtual.links[${i}].url, '_blank', 'noopener')">${esc(l.nome)} ›</button>`).join("")}</div>`;
 }
 function abrirCarta(id) {
   aviso("Abrindo a carta…");
@@ -1623,7 +1644,7 @@ function abrirCarta(id) {
 function mostrarChaveAisweb() {
   $("caErro").textContent = "";
   $("caConteudo").innerHTML = `<div class="cartao"><div class="rot">Chave da API AISWEB</div>
-    <div class="dica" style="margin:8px 0">As cartas oficiais vêm da AISWEB, do DECEA. A chave é gratuita: peça a <b>API KEY</b> e a
+    <div class="dica" style="margin:8px 0">Só para aeródromos brasileiros: as cartas vêm da AISWEB, do DECEA. A chave é gratuita: peça a <b>API KEY</b> e a
     <b>API PASS</b> ao DECEA em aisweb.decea.mil.br → Publicações → API. Elas chegam por e-mail.
     Ficam guardadas só no seu PC, no arquivo de ajustes.</div>
     <div class="sb" style="margin-bottom:8px"><input type="text" id="caChave" placeholder="API KEY" autocomplete="off"></div>

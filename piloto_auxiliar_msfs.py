@@ -57,7 +57,7 @@ import threading
 
 # ---------------- Segundo plano (aberto pelo atalho, sem a janela preta) ----------------
 SEM_JANELA = "--segundo-plano" in sys.argv or sys.stdout is None
-VERSAO = "02/01-c · STD na subida e QNH do destino na descida"     # aparece na tela Voo: confere se a versão nova está rodando
+VERSAO = "02/01-d · cartas de outros países"     # aparece na tela Voo: confere se a versão nova está rodando
 ARQUIVO_REGISTRO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flightbag.log")
 
 
@@ -111,6 +111,7 @@ if SEM_JANELA and __name__ == "__main__":
 
 import efb_dados as efbd
 import dados_decea as decea
+import cartas_mundo
 import atc_msfs
 import airbus_inibuilds as ini
 import altitude_qnh
@@ -2813,7 +2814,8 @@ def clima_de(icao):
 # ---- Base de aeroportos e diário de bordo ----
 BASE = efbd.BaseAeroportos()
 ESPACOS = decea.EspacosAereos()
-CARTAS = decea.CartasAisweb()
+AISWEB = decea.CartasAisweb()                   # Brasil
+CARTAS = cartas_mundo.CartasMundo(AISWEB)       # Brasil e os outros países
 DIARIO = efbd.Diario()
 
 
@@ -3114,11 +3116,11 @@ def iniciar_servidor_web():
                                          "espacos": ESPACOS.na_area(*caixa) if caixa else []})
                 elif url.path == "/api/cartas":
                     q = parse_qs(url.query)
-                    CARTAS.chave, CARTAS.senha = AISWEB_CHAVE, AISWEB_SENHA
+                    AISWEB.chave, AISWEB.senha = AISWEB_CHAVE, AISWEB_SENHA
                     dp = plano["dados"] or {}
                     res = CARTAS.listar((q.get("icao") or [""])[0])
                     res = dict(res, origem=dp.get("origem"), destino=dp.get("destino"),
-                               alternado=dp.get("alternado"), tem_chave=CARTAS.configurada())
+                               alternado=dp.get("alternado"), tem_chave=AISWEB.configurada(), paises=CARTAS.paises())
                     self.responder(200, res)
                 elif url.path == "/api/carta":
                     q = parse_qs(url.query)
@@ -3304,7 +3306,7 @@ def iniciar_servidor_web():
             elif self.path == "/api/aisweb":
                 AISWEB_CHAVE = (corpo.get("chave") or "").strip()
                 AISWEB_SENHA = (corpo.get("senha") or "").strip()
-                CARTAS._listas.clear()
+                AISWEB._listas.clear()
                 try:
                     salvar_ajustes()
                 except Exception:
