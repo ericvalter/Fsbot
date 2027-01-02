@@ -11,7 +11,7 @@ Faz duas coisas ao mesmo tempo:
 
 2. Aceleração com estabilidade
    - Avião estável por alguns segundos -> sobe a simulação até 16x.
-   - Avião instável -> desce para 2x.
+   - Avião instável -> desce direto para 1x.
    - Antes de uma curva grande no HDG, desce para 2x primeiro e só depois gira.
 
 3. Chegada: a 30 NM do destino final, desce para 1x, abre o menu do
@@ -57,7 +57,7 @@ import threading
 
 # ---------------- Segundo plano (aberto pelo atalho, sem a janela preta) ----------------
 SEM_JANELA = "--segundo-plano" in sys.argv or sys.stdout is None
-VERSAO = "02/01-d · cartas de outros países"     # aparece na tela Voo: confere se a versão nova está rodando
+VERSAO = "02/01-e · instável: direto para 1x"     # aparece na tela Voo: confere se a versão nova está rodando
 ARQUIVO_REGISTRO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flightbag.log")
 
 
@@ -179,7 +179,8 @@ TAXA_MAXIMA_POR_AVIAO = {
 }
 TAXA_MAXIMA_PADRAO = 8          # qualquer outro avião
 TAXA_ALTA = TAXA_MAXIMA_PADRAO  # ajustada sozinha ao detectar o avião
-TAXA_SEGURA = 2
+TAXA_SEGURA = 1                 # instável em voo: desce direto para esta taxa
+TAXA_MANOBRA = 2                # antes de iniciar subida/descida, e taxa máxima instável no chão
 TEMPO_ESTAVEL_PARA_SUBIR = 0.5  # segundos estável antes de subir cada degrau
 ESPERA_APOS_TAXA = 0.5          # segundos entre um comando de taxa e outro
 VERIFICAR_AP = True             # alarme (PC e tablet) se o piloto automático desligar em voo;
@@ -202,7 +203,7 @@ DESVIO_PAUSAR = True            # se continuar fora da rota, desce para 1x e PAU
 DESVIO_PAUSA_S = 60             # ... depois de X segundos de alarme sem "ciente"
 EXIGIR_AP = False               # True = só acelera com o AP ligado.
                                 # O A400M não liga o AUTOPILOT_MASTER padrão, por isso False.
-# Ao desestabilizar: desce direto para 2x. Na volta, sobe por etapas:
+# Ao desestabilizar: desce direto para 1x (TAXA_SEGURA). Na volta, sobe por etapas:
 # quanto tempo o avião precisa ficar estável EM CADA TAXA antes de subir.
 TEMPO_ESTAVEL_POR_TAXA = {
     1: 0.5,   # 1x -> 2x
@@ -251,7 +252,7 @@ JANELA_VS = 2.0                 # segundos de leitura usados no cálculo da VS
 # Curva firme (bank constante) é estável; bank mudando rápido é instável.
 # Velocidades em graus por segundo DE VOO (já descontada a aceleração).
 VAR_BANK_OK = 0.8    # °/s MÉDIA na janela: abaixo disso pode subir
-VAR_BANK_RUIM = 2.5  # °/s PICO na janela: acima disso desce para 2x
+VAR_BANK_RUIM = 2.5  # °/s PICO na janela: acima disso desce para 1x
 VAR_PITCH_OK = 1.0   # °/s média
 VAR_PITCH_RUIM = 3.0 # °/s pico
 BANK_LIMITE = 35     # graus: só como segurança (atitude anormal)
@@ -262,7 +263,7 @@ PICO_CONFIRMADO = True  # pico = 2º maior valor da janela (ignora 1 leitura iso
 
 # Vertical: subir ou descer com VS constante é estável; VS MUDANDO rápido é instável.
 VAR_VS_OK = 100      # fpm/s MÉDIA: VS mudando mais devagar -> pode subir a taxa
-VAR_VS_RUIM = 600    # fpm/s PICO: VS mudando mais rápido -> desce para 2x (≈ 0,3 g)
+VAR_VS_RUIM = 600    # fpm/s PICO: VS mudando mais rápido -> desce para 1x (≈ 0,3 g)
 PITCH_LIMITE = 25    # graus: só como segurança (atitude anormal)
 VS_LIMITE = 3000     # pés/min: só como segurança
 
@@ -1994,7 +1995,7 @@ def desenhar(e, d, leituras):
         for item in o_que_falta(d):
             L.append(f"     {AMARELO}falta: {item}{RESET}")
     if e["preparando_curva"]:
-        L.append(f"   {AMARELO}Reduzindo para {TAXA_SEGURA}x antes de girar o HDG...{RESET}")
+        L.append(f"   {AMARELO}Reduzindo para {TAXA_CURVA}x antes de girar o HDG...{RESET}")
     L.append("")
 
     L.append(f"{NEGRITO} CHEGADA{RESET}")
@@ -2219,11 +2220,11 @@ TAXAS = (1, 2, 4, 8, 16, 32)
 # (grupo, variável, rótulo, passo ou lista de valores, mínimo, máximo, medida ao vivo)
 AJUSTAVEIS = [
     ("Bank (rolagem)", "VAR_BANK_OK", "Média máx. para subir a taxa (°/s)", 0.1, 0, 20, "var_bank"),
-    ("Bank (rolagem)", "VAR_BANK_RUIM", "Pico para descer a 2x (°/s)", 0.1, 0, 30, "pico_bank"),
+    ("Bank (rolagem)", "VAR_BANK_RUIM", "Pico para descer a 1x (°/s)", 0.1, 0, 30, "pico_bank"),
     ("Pitch (arfagem)", "VAR_PITCH_OK", "Média máx. para subir a taxa (°/s)", 0.1, 0, 20, "var_pitch"),
-    ("Pitch (arfagem)", "VAR_PITCH_RUIM", "Pico para descer a 2x (°/s)", 0.1, 0, 30, "pico_pitch"),
+    ("Pitch (arfagem)", "VAR_PITCH_RUIM", "Pico para descer a 1x (°/s)", 0.1, 0, 30, "pico_pitch"),
     ("VS (velocidade vertical)", "VAR_VS_OK", "Média máx. para subir a taxa (fpm/s)", 10, 0, 2000, "var_vs"),
-    ("VS (velocidade vertical)", "VAR_VS_RUIM", "Pico para descer a 2x (fpm/s)", 10, 0, 5000, "pico_vs"),
+    ("VS (velocidade vertical)", "VAR_VS_RUIM", "Pico para descer a 1x (fpm/s)", 10, 0, 5000, "pico_vs"),
     ("Medição", "JANELA_ESTAB", "Janela de medição (s)", 0.1, 0.3, 10, None),
     ("Aceleração", "TAXA_ALTA", "Taxa máxima deste avião (x)", TAXAS, 1, 32, "taxa"),
     ("Aceleração", "TEMPO_ESTAVEL_POR_TAXA[1]", "Estável em 1x antes de subir (s)", 0.5, 0, 60, None),
@@ -3435,6 +3436,7 @@ def main():
         "estavel_desde": None,
         "momento_taxa": 0.0,
         "preparando_curva": False,
+        "estabilizando": None,   # motivo da queda para 1x, até a leitura confirmar que chegou
         "perto_wp": False,
         "base_pendente": False,
         "suspeitas": 0,
@@ -3641,12 +3643,12 @@ def main():
             vertical.pedir(alt, motivo)
 
     def reduzir_para_manobra(d, e):
-        """Como na curva: desce direto para a taxa segura ANTES de trocar o modo vertical."""
+        """Como na curva: desce direto para TAXA_MANOBRA ANTES de trocar o modo vertical."""
         taxa = t = d.get("taxa") or 1
-        if taxa <= TAXA_SEGURA or e["pausado"] or TAXA_MANUAL["sim"]:
+        if taxa <= TAXA_MANOBRA or e["pausado"] or TAXA_MANUAL["sim"]:
             return
         n = 0
-        while t > TAXA_SEGURA:
+        while t > TAXA_MANOBRA:
             taxa_menos()
             t /= 2
             n += 1
@@ -4175,17 +4177,26 @@ def main():
             if lim_desvio is not None:
                 limite = min(limite, lim_desvio)
             e["limite"] = limite
+            # instável em voo: 1x; no chão (táxi) continua valendo 2x
+            taxa_instavel = max(TAXA_SEGURA, TAXA_MANOBRA) if d["chao"] else TAXA_SEGURA
+            if (TAXA_MANUAL["sim"] or e["pausado"] or d["chao"]
+                    or (taxa is not None and taxa <= TAXA_SEGURA)):
+                e["estabilizando"] = None
             if TAXA_MANUAL["sim"]:
                 pass                                # modo manual: nenhum comando de taxa
             elif e["pausado"]:
                 pass                                # pausa: nenhum comando de taxa
             elif taxa is not None and not e["preparando_curva"]:
-                if motivo:
+                # se o simulador perdeu algum comando, insiste até 1x mesmo que a oscilação já tenha passado
+                if motivo or e["estabilizando"]:
+                    motivo = motivo or e["estabilizando"]
                     e["estavel_desde"] = None
-                    if taxa > TAXA_SEGURA and time.time() - e["momento_taxa"] >= ESPERA_APOS_TAXA:
-                        # desce direto até 2x, com os comandos em sequência
+                    if taxa > taxa_instavel and time.time() - e["momento_taxa"] >= ESPERA_APOS_TAXA:
+                        # desce direto, com todos os comandos em sequência
+                        if not d["chao"]:
+                            e["estabilizando"] = motivo
                         t, n = taxa, 0
-                        while t > TAXA_SEGURA:
+                        while t > taxa_instavel:
                             taxa_menos()
                             t /= 2
                             n += 1
@@ -4194,7 +4205,7 @@ def main():
                         registrar(f"COMANDO SIM_RATE_DECR x{n}: {taxa:g}x -> {t:g}x "
                                   f"(instável: {motivo})", VERMELHO)
                         registrar(f"   valores: {detalhe_instabilidade(d)}", CINZA)
-                    elif (taxa < TAXA_SEGURA and not d["chao"]
+                    elif (taxa < TAXA_SEGURA and not d["chao"]   # câmera lenta: volta ao normal
                           and (d.get("ap_algum") or d["ap"] or not EXIGIR_AP)):
                         mudar_taxa(True, f"subindo até {TAXA_SEGURA}x")
 
