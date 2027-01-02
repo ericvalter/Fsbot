@@ -57,7 +57,7 @@ import threading
 
 # ---------------- Segundo plano (aberto pelo atalho, sem a janela preta) ----------------
 SEM_JANELA = "--segundo-plano" in sys.argv or sys.stdout is None
-VERSAO = "02/01-a · Airbus sobe e desce em CLB/DES, seguindo o FMC"     # aparece na tela Voo: confere se a versão nova está rodando
+VERSAO = "02/01-b · altímetro em STD ao passar de uma altitude"     # aparece na tela Voo: confere se a versão nova está rodando
 ARQUIVO_REGISTRO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flightbag.log")
 
 
@@ -186,6 +186,8 @@ VERIFICAR_AP = True             # alarme (PC e tablet) se o piloto automático d
 AP_PAUSAR = True                # se o piloto automático desligar em voo, também PAUSA o simulador
 AP_CONFIRMA_S = 0.3             # o AP precisa ficar X segundos desligado (ignora piscadas e troca de modo)
 AP_SILENCIO_PERTO_NM = 15       # sem alarme nem pausa a menos de X NM do destino (desligar o AP para pousar)
+STD_AUTO = True                 # na subida, passa o altímetro para STD ao passar de STD_ALTITUDE_FT
+STD_ALTITUDE_FT = 18000         # pés (altitude indicada)
 SUBIR_DESCER_ALTURA_FT = 1000   # não inicia subida nem descida sozinho a menos de X pés do solo
 AP_PAUSAR_ALTURA_FT = 1500      # não pausa a menos de X pés do solo (pouso fora do destino, decolagem)
 VERIFICAR_ROTA = True           # alarme (PC e tablet) se o avião se afastar muito da rota do GPS
@@ -751,8 +753,34 @@ def ponto_do_gatilho(nome):
     return achar_ponto(nome)
 
 
+def mudar_std(corpo):
+    """Liga/desliga a passagem para STD e muda a altitude dela. Fica salvo."""
+    global STD_AUTO, STD_ALTITUDE_FT
+    if "std_altitude" in corpo:
+        try:
+            pes = altitude_qnh.numero(corpo["std_altitude"])
+        except (TypeError, ValueError):
+            pes = None
+        if pes is None or not altitude_qnh.STD_MIN <= pes <= altitude_qnh.STD_MAX:
+            return False, f"Digite a altitude do STD em pés, de {altitude_qnh.STD_MIN} a {altitude_qnh.STD_MAX}."
+        STD_ALTITUDE_FT = int(round(pes))
+    if "std_auto" in corpo:
+        STD_AUTO = bool(corpo["std_auto"])
+    try:
+        salvar_ajustes()
+    except Exception:
+        pass
+    msg = (f"Altímetro passa para STD a {STD_ALTITUDE_FT:g} pés." if STD_AUTO
+           else "Passagem automática para STD desligada.")
+    registrar(msg, VERDE if STD_AUTO else AMARELO)
+    return True, msg
+
+
 def pedir_altitude(corpo):
-    """Pedido da tela: {altitude?, qnh?, ponto?} ou {apagar: id}. Devolve (ok, mensagem)."""
+    """Pedido da tela: {altitude?, qnh?, ponto?}, {apagar: id} ou {std_auto?, std_altitude?}.
+    Devolve (ok, mensagem)."""
+    if "std_auto" in corpo or "std_altitude" in corpo:
+        return mudar_std(corpo)
     if corpo.get("apagar") is not None:
         ok = GATILHOS.apagar(corpo["apagar"])
         return ok, "Gatilho apagado." if ok else "Esse gatilho já não existe."
@@ -2175,6 +2203,8 @@ AJUSTAVEIS = [
     ("Chegada", "RAMPA_DIST_MAX_NM", "Aceita o sinal de rampa a menos de (NM)", 5, 5, 200, None),
     ("Chegada", "DISTANCIA_RESERVA_NM", "Sem sinal de rampa, para a (NM)", 1, 0, 100, None),
     ("ATC", "ATC_ESPERA_S", "Espera antes de responder ao ATC (s)", 1, 0, 30, None),
+    ("Altímetro", "STD_ALTITUDE_FT", "Altímetro em STD acima de (pés)", 500,
+     altitude_qnh.STD_MIN, altitude_qnh.STD_MAX, None),
     ("Segurança", "AP_CONFIRMA_S", "AP desligado: confirma por (s) antes de pausar", 0.1, 0, 2, None),
     ("Segurança", "AP_SILENCIO_PERTO_NM", "AP desligado: sem alarme nem pausa a menos de (NM) do destino", 1, 0, 100, None),
     ("Segurança", "SUBIR_DESCER_ALTURA_FT", "Subir/descer sozinho: só acima de (pés do solo)", 100, 500, 10000, None),
@@ -2183,6 +2213,7 @@ AJUSTAVEIS = [
     ("Segurança", "DESVIO_PAUSA_S", "Pausa o MSFS após X s de alarme de rota", 10, 10, 3600, None),
 ]
 BOOLEANOS = [
+    ("Altímetro", "STD_AUTO", "Na subida, passar o altímetro para STD sozinho"),
     ("ATC", "ATC_AUTO", "Responder sozinho ao ATC do simulador"),
     ("Chegada", "CHEGADA_POR_RAMPA", "Parar quando o sinal de rampa (vertical path) chegar"),
     ("Rota (modo HDG)", "SO_EM_MODO_HDG", "Só mexer no HDG com o AP no modo HDG"),
@@ -2898,7 +2929,8 @@ def estado_para_web(endereco):
         },
         "tempo_sim": d.get("tempo_sim"),
         "chao": d.get("chao"),
-        "altitude": dict(AJUSTE_VISTO, gatilhos=GATILHOS.para_web()),
+        "altitude": dict(AJUSTE_VISTO, gatilhos=GATILHOS.para_web(),
+                         std_auto=bool(STD_AUTO), std_altitude=STD_ALTITUDE_FT),
         "alt_auto": dict(ALT_AUTO), "vertical": dict(VERTICAL),
         "plano_versao": (dados_plano or {}).get("versao"),
         "eventos": eventos_para_web(),
@@ -3397,6 +3429,7 @@ def main():
     PEDIDOS["vertical_teste"] = False
     VERTICAL["resultado"] = ""
     comandos = e["comandos"] = altitude_qnh.Comandos(sm, ae, avisar_ajuste)
+    passagem_std = altitude_qnh.PassagemSTD()
     vertical = e["vertical"] = subida_descida.SubidaDescida(
         sm, ae, avisar_vertical, COMANDOS_VERTICAIS, salvar_comando_vertical)
     registrar("Conectado ao simulador.", VERDE)
@@ -3632,6 +3665,13 @@ def main():
                 if n:
                     registrar(f"Pouso: {n} gatilho(s) de altitude/QNH que sobraram foram apagados.", AMARELO)
         ajustar_altitude_no_ponto(d, e)
+        if d.get("chao") is False:
+            e["std_vez"] = (e.get("std_vez") or 0) + 1
+            if e["std_vez"] % 3 == 0 and passagem_std.passou(
+                    comandos.ler_indicada() if STD_AUTO else None, STD_ALTITUDE_FT if STD_AUTO else None):
+                comandos.pedir_std(f"passou de {STD_ALTITUDE_FT:g} pés")
+        elif d.get("chao"):
+            passagem_std.rearmar()
         comandos.ciclo()
         if PEDIDOS["vertical_teste"]:
             PEDIDOS["vertical_teste"] = False

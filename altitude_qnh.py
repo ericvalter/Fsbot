@@ -3,6 +3,7 @@ Altitude selecionada no piloto automático e pressão do altímetro (QNH).
 
 - Comandos: troca a altitude ou o QNH e confere, nos ciclos seguintes, se o avião aceitou.
 - Gatilhos: guarda a troca para depois de o avião passar por um ponto.
+- PassagemSTD: percebe a hora de passar o altímetro para STD na subida.
 
 Os Airbus da iniBuilds (A321LR, A400M...) ignoram o evento padrão de altitude: nesses aviões
 o valor é escrito no knob do próprio avião ("L:INI_ALTITUDE_DIAL").
@@ -24,6 +25,10 @@ OUTROS_FABRICANTES = ("FENIX", "FNX", "FSLABS", "FLIGHTSIMLABS", "FLYBYWIRE", "A
 KNOB_ALT = "INI_ALTITUDE_DIAL"              # pés
 MODO_BARO = "XMLVAR_Baro1_Mode"             # 0 = QNH, 1 = QFE, 2 ou 3 = STD
 SAIR_DO_STD = "INI_1_ALTIMETER_PUSH_COMMAND"    # apertar o botão do altímetro: STD -> QNH
+IR_PARA_STD = "INI_1_ALTIMETER_PULL_COMMAND"    # puxar o botão do altímetro: QNH -> STD
+STD_HPA = 1013.25
+STD_MIN, STD_MAX = 1000, 45000      # pés: limites da altitude em que passa para STD
+STD_REARMA_FT = 1500                # a troca para STD muda a altitude indicada em até ~1000 pés
 
 ESPERA_CONFIRMAR_S = 2.5    # s reais até decidir que o avião não aceitou
 TENTATIVAS = 2
@@ -157,6 +162,35 @@ class Gatilhos:
         return disparados, longe
 
 
+class PassagemSTD:
+    """Diz, uma vez por subida, quando o avião passou da altitude escolhida. Depois não insiste:
+    se o jogador voltar ao QNH lá em cima, vale o dele até descer e subir de novo."""
+
+    def __init__(self):
+        self._limite, self._feito, self._vistas = None, False, 0
+
+    def rearmar(self):
+        self._feito, self._vistas = False, 0
+
+    def passou(self, alt_indicada, limite):
+        """limite em pés, ou None com a função desligada. True na hora de mudar."""
+        if limite != self._limite:          # ligou, desligou ou mudou a altitude: começa de novo
+            self._limite = limite
+            self.rearmar()
+        if limite is None or alt_indicada is None:
+            return False
+        if alt_indicada < limite:
+            self._vistas = 0
+            if alt_indicada < limite - STD_REARMA_FT:
+                self._feito = False
+            return False
+        self._vistas += 1                   # duas leituras: uma isolada pode ser erro
+        if self._feito or self._vistas < 2:
+            return False
+        self._feito = True
+        return True
+
+
 class Comandos:
     """Manda a altitude e o QNH ao simulador e confere a resposta sem parar o laço."""
 
@@ -170,7 +204,8 @@ class Comandos:
         self._avisar = avisar               # avisar(texto, "ok" | "meio" | "ruim")
         self._baro = self._novo(b"KOHLSMAN SETTING MB:1", b"Millibars")
         self._alt = self._novo(b"AUTOPILOT ALTITUDE LOCK VAR", b"Feet")
-        self._knob = self._knob_gravar = self._modo = self._sair_std = None
+        self._indicada = self._novo(b"INDICATED ALTITUDE", b"Feet")
+        self._knob = self._knob_gravar = self._modo = self._sair_std = self._ir_std = None
         self.pendentes = {}                 # "alt"/"qnh" -> troca esperando confirmação
         self.alt = self.qnh = self.std = None
         self._vez = 0
@@ -179,12 +214,13 @@ class Comandos:
         """Chamar ao conectar e quando o avião muda."""
         self.pendentes.clear()
         self.alt = self.qnh = self.std = None
-        self._knob = self._knob_gravar = self._modo = self._sair_std = None
+        self._knob = self._knob_gravar = self._modo = self._sair_std = self._ir_std = None
         if usa_knob_ini(nome):
             self._knob = self._novo(b"L:" + KNOB_ALT.encode(), b"Number")
             self._knob_gravar = self._novo(b"L:" + KNOB_ALT.encode(), b"Number", True)
             self._modo = self._novo(b"L:" + MODO_BARO.encode(), b"Number")
             self._sair_std = self._novo(b"L:" + SAIR_DO_STD.encode(), b"Number", True)
+            self._ir_std = self._novo(b"L:" + IR_PARA_STD.encode(), b"Number", True)
 
     @staticmethod
     def _ler(pedido):
@@ -212,6 +248,25 @@ class Comandos:
                                         "depois": depois_alt if tipo == "alt" else None}
                 self._enviar(tipo)
 
+    def ler_indicada(self):
+        return self._ler(self._indicada)
+
+    def pedir_std(self, motivo):
+        """Altímetro em STD: nos Airbus puxa o botão; nos outros, 1013,25 hPa. Devolve False se
+        já estava. Substitui um QNH que ainda esperava confirmação."""
+        self._ler_qnh()
+        if "qnh" not in self.pendentes and self._em_std():
+            return False
+        self.pendentes["qnh"] = {"alvo": STD_HPA, "motivo": motivo, "envios": 0, "ate": 0.0,
+                                 "depois": None, "std": True}
+        self._enviar("qnh")
+        return True
+
+    def _em_std(self):
+        if self._ir_std is not None:
+            return bool(self.std)
+        return self.qnh is not None and abs(self.qnh - STD_HPA) <= 0.6
+
     def _enviar(self, tipo):
         p = self.pendentes[tipo]
         p["envios"] += 1
@@ -222,6 +277,8 @@ class Comandos:
                     self._knob_gravar.value = float(p["alvo"])
                 else:
                     self._ae.find("AP_ALT_VAR_SET_ENGLISH")(int(p["alvo"]))
+            elif p.get("std") and self._ir_std is not None:
+                self._ir_std.value = 1.0
             else:
                 self._ler_qnh()
                 if self.std:                # em STD o altímetro ignora o QNH
@@ -249,7 +306,9 @@ class Comandos:
                 self._ler_qnh()
                 lido, folga = self.qnh, 0.6
                 txt = f"QNH: {p['alvo']:.0f} hPa ({p['alvo'] / HPA_POR_INHG:.2f} inHg)"
-                if self.std:
+                if p.get("std"):
+                    txt, lido = "Altímetro em STD", STD_HPA if self._em_std() else None
+                elif self.std:
                     lido = None
             # o primeiro ciclo depois do envio pode trazer a leitura antiga: só compara com o alvo
             if lido is not None and abs(lido - p["alvo"]) <= folga:
