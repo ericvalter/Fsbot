@@ -57,7 +57,7 @@ import threading
 
 # ---------------- Segundo plano (aberto pelo atalho, sem a janela preta) ----------------
 SEM_JANELA = "--segundo-plano" in sys.argv or sys.stdout is None
-VERSAO = "01/01-f · subida e descida automáticas em cada ponto"     # aparece na tela Voo: confere se a versão nova está rodando
+VERSAO = "02/01-a · Airbus sobe e desce em CLB/DES, seguindo o FMC"     # aparece na tela Voo: confere se a versão nova está rodando
 ARQUIVO_REGISTRO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flightbag.log")
 
 

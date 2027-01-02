@@ -3,7 +3,8 @@ Inicia a subida ou a descida até a altitude já selecionada no piloto automáti
 
 O seletor de altitude sozinho não tira o avião do nivelado: é preciso trocar o modo vertical.
 - Citation e outros com piloto automático padrão: FLC (o avião segura a velocidade e sobe ou desce).
-- A321LR e A400M (iniBuilds): puxar o botão de altitude, pela variável do próprio avião.
+- A321LR e A400M (iniBuilds): apertar o botão de altitude = CLB/DES, que seguem o FMC. Isso só existe
+  com o lateral em NAV. Em HDG o programa puxa o botão (OP CLB/OP DES), a única opção do avião.
 
 Depois de mandar, confere se o avião começou mesmo a ir para o lado certo. No teste, tenta um
 comando de cada vez até achar o que funciona, e o que funcionou fica guardado para aquele avião.
@@ -18,12 +19,12 @@ from altitude_qnh import NOMES_INI, usa_knob_ini
 
 # nome guardado -> (tipo, variável ou evento, texto para a tela)
 COMANDOS = {
-    "puxar": ("L", "INI_FCU_ALTITUDE_PULL_COMMAND", "puxar o botão de altitude"),
-    "apertar": ("L", "INI_FCU_ALTITUDE_PUSH_COMMAND", "apertar o botão de altitude"),
+    "puxar": ("L", "INI_FCU_ALTITUDE_PULL_COMMAND", "puxar o botão de altitude (OP CLB/OP DES)"),
+    "apertar": ("L", "INI_FCU_ALTITUDE_PUSH_COMMAND", "apertar o botão de altitude (CLB/DES)"),
     "flc": ("K", "FLIGHT_LEVEL_CHANGE_ON", "FLC"),
     "flc_botao": ("K", "FLIGHT_LEVEL_CHANGE", "botão FLC"),
 }
-CANDIDATOS_INI = ("puxar", "apertar", "flc")
+CANDIDATOS_INI = ("apertar", "puxar", "flc")
 CANDIDATOS_PADRAO = ("flc", "flc_botao")
 
 DIFERENCA_MIN_FT = 300      # mais perto que isto da altitude selecionada: nada a iniciar
@@ -64,6 +65,8 @@ class SubidaDescida:
         self.airbus = usa_knob_ini(nome)
         self.candidatos = CANDIDATOS_INI if self.airbus else CANDIDATOS_PADRAO
         self._botoes, self._aps, self._appr = {}, [], None
+        self._nav, self._gerenciado = [], None
+        self._zero_e_hdg = self.chave == "A321"     # no A400M não há prova de que estas variáveis existam
         if self.airbus:
             for c in self.candidatos:
                 tipo, var, _ = COMANDOS[c]
@@ -71,6 +74,8 @@ class SubidaDescida:
                     self._botoes[c] = self._novo(b"L:" + var.encode(), b"Number", True)
             self._aps = [self._novo(b"L:" + v, b"Number") for v in (b"INI_ap1_on", b"INI_ap2_on")]
             self._appr = self._novo(b"L:INI_APPROACH_BUTTON", b"Number")
+            self._nav = [self._novo(b"L:" + v, b"Number") for v in (b"INI_FCU_HDG_DOT", b"INI_FCU_HDG_DASHED")]
+            self._gerenciado = self._novo(b"L:INI_FCU_ALT_DOT", b"Number")   # bolinha ao lado da altitude
 
     @staticmethod
     def _ler(pedido):
@@ -83,9 +88,28 @@ class SubidaDescida:
     def _ligado(self, pedido):
         return pedido is not None and (self._ler(pedido) or 0) > 0.5
 
+    def _chave_guardar(self):
+        # nos Airbus vale só o teste feito fora do HDG: em HDG o avião não aceita CLB/DES
+        return self.chave + " NAV" if self.airbus else self.chave
+
     def guardado(self):
-        c = self._guardados.get(self.chave)
+        c = self._guardados.get(self._chave_guardar())
         return c if c in self.candidatos else None
+
+    def _em_hdg(self):
+        """True só com certeza de que o lateral está em HDG/TRK (Airbus)."""
+        if not self._zero_e_hdg:
+            return False
+        lidos = [self._ler(v) for v in self._nav]
+        return None not in lidos and all(v < 0.5 for v in lidos)
+
+    def _montar_fila(self, teste):
+        if self.airbus and self._em_hdg():
+            return ["puxar"]
+        melhor = self.guardado() or self.candidatos[0]
+        if teste:                               # começa pelo que já funcionou
+            return sorted(self.candidatos, key=lambda c: c != melhor)
+        return ["apertar", "puxar"] if melhor == "apertar" else [melhor]
 
     def para_web(self):
         c = self.guardado()
@@ -97,10 +121,7 @@ class SubidaDescida:
 
     def pedir(self, alvo, motivo, teste=False):
         """alvo = altitude que já está selecionada. O laço faz o resto em ciclo()."""
-        fila = list(self.candidatos) if teste else [self.guardado() or self.candidatos[0]]
-        if teste and self.guardado():           # começa pelo que já funcionou
-            fila.sort(key=lambda c: c != self.guardado())
-        self.pedido = {"alvo": alvo, "motivo": motivo, "teste": teste, "fila": fila,
+        self.pedido = {"alvo": alvo, "motivo": motivo, "teste": teste, "fila": None, "hdg": False,
                        "comando": None, "sim": None, "real": time.time(), "alt": None}
 
     def _impedimento(self, d, altura, altura_min):
@@ -171,6 +192,9 @@ class SubidaDescida:
                 self._terminar(f"ATENÇÃO: não iniciei a {manobra} para {destino}: {motivo}.", "ruim")
                 return
             antes_de_mandar()
+            if p["fila"] is None:               # decide agora: o lateral pode ter mudado desde o pedido
+                p["fila"] = self._montar_fila(p["teste"])
+                p["hdg"] = self.airbus and p["fila"] == ["puxar"] and self._em_hdg()
             p["comando"] = p["fila"].pop(0)
             p.update(sim=d.get("tempo_sim"), real=time.time(), alt=alt)
             texto = COMANDOS[p["comando"]][2]
@@ -179,22 +203,31 @@ class SubidaDescida:
                 self._mandar(p["comando"])
             except Exception as ex:
                 print(f"subida_descida: falha em {p['comando']}: {ex}", flush=True)
-            self._avisar(f"{'Teste: ' if p['teste'] else ''}{texto} para a {manobra} até {destino}.", "ok")
+            self._avisar(f"{'Teste: ' if p['teste'] else ''}{texto} para a {manobra} até {destino}."
+                         + (" Em HDG o avião não aceita CLB/DES: ponha em NAV para seguir o FMC." if p["hdg"] else ""), "ok")
             return
         texto = COMANDOS[p["comando"]][2]
         if d.get("chao") or (d.get("ap_algum") is False and not any(self._ligado(a) for a in self._aps)):
             self._terminar(f"{manobra.capitalize()} para {destino}: o piloto automático desligou, parei de acompanhar.", "meio")
         elif certo and (alt - p["alt"]) * lado >= AVANCO_FT:
-            if self._guardados.get(self.chave) != p["comando"]:
-                self._guardados[self.chave] = p["comando"]
+            guardar_em = self._chave_guardar()
+            if (not p["hdg"] and (p["teste"] or not self.airbus)
+                    and self._guardados.get(guardar_em) != p["comando"]):
+                self._guardados[guardar_em] = p["comando"]
                 self._guardar()
             self._terminar(f"{manobra.capitalize()} iniciada para {destino}."
-                           + (f" Funciona neste avião: {texto}." if p["teste"] else ""), "ok")
+                           + (f" Funciona neste avião: {texto}." if p["teste"] else
+                              f" Modo {texto.split('(')[1][:-1].split('/')[lado < 0]}." if self.airbus and "(" in texto else "")
+                           + (" Em HDG não há CLB/DES: ponha em NAV para seguir o FMC." if p["hdg"] else ""), "ok")
         elif voo >= RESPOSTA_S and real >= RESPOSTA_MIN_REAL_S:
             print(f"subida_descida: {p['comando']} sem resposta, alt={alt:.0f} vs={vs:.0f}", flush=True)
             if vs * lado <= -VS_ANDANDO:
                 self._terminar(f"ATENÇÃO: o avião está indo para o lado errado depois de {texto}. "
                                "Confira a potência e o modo do piloto automático.", "ruim")
+            elif p["comando"] == "apertar" and self._ligado(self._gerenciado):
+                # segue o FMC: trocar para OP CLB/OP DES passaria por cima de uma restrição
+                self._terminar(f"ATENÇÃO: o avião está no modo gerenciado, mas não iniciou a {manobra} para {destino}. "
+                               "Pode ser uma restrição de altitude no FMC. Confira no PFD.", "ruim")
             elif p["fila"]:
                 p["anterior"], p["comando"] = p["comando"], None    # próximo candidato, com as mesmas conferências
             elif p["teste"]:

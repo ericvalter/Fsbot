@@ -1267,6 +1267,7 @@ function desenharRotaFerr() {
     : v.resultado || "Ligado · esperando a próxima troca de altitude.";
   $("vertCmd").textContent = v.testando ? v.resultado || "Testando…" : !v.ligado && v.resultado ? v.resultado
     : v.comando ? "Funciona neste avião: " + v.comando + "." : "Ainda não testado neste avião. Nivelado, com o piloto automático ligado, selecione outra altitude e toque em Testar.";
+  if (v.airbus) $("vertCmd").textContent += " CLB e DES (que seguem o FMC) precisam do avião em NAV; em HDG ele usa OP CLB e OP DES.";
   $("vertTestar").disabled = !!v.andamento;
 }
 async function vertPost(corpo) {
